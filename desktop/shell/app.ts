@@ -126,8 +126,18 @@ window {
 }
   `;
   
-  fs.writeFileSync("/tmp/neonic-shell.css", css.trim());
-  console.log("Dynamically constructed CSS stylesheet written to /tmp/neonic-shell.css");
+  const runtimeDir = process.env.XDG_RUNTIME_DIR || "/tmp";
+  const cssPath = `${runtimeDir}/neonic-shell.css`;
+  fs.writeFileSync(cssPath, css.trim());
+  console.log(`Dynamically constructed CSS stylesheet written to ${cssPath}`);
+}
+
+function getSocketPath(): string {
+  if (process.env.XENO_IPC_SOCKET) {
+    return process.env.XENO_IPC_SOCKET;
+  }
+  const runtimeDir = process.env.XDG_RUNTIME_DIR || "/tmp";
+  return `${runtimeDir}/xeno-ipc.sock`;
 }
 
 // Global Error Boundary (S3)
@@ -140,7 +150,7 @@ if (typeof process !== "undefined") {
   });
 
   const cleanupSocket = () => {
-    const socketPath = process.env.XENO_IPC_SOCKET || "/tmp/xeno-ipc.sock";
+    const socketPath = getSocketPath();
     try {
       if (fs.existsSync(socketPath)) {
         fs.unlinkSync(socketPath);
@@ -163,7 +173,7 @@ if (typeof process !== "undefined") {
 
 // 2. Start UNIX domain socket IPC server
 function startIPCServer() {
-  const socketPath = process.env.XENO_IPC_SOCKET || "/tmp/xeno-ipc.sock";
+  const socketPath = getSocketPath();
   
   try {
     if (fs.existsSync(socketPath)) {
@@ -254,9 +264,10 @@ startIPCServer();
 
 // Start Astal Application
 try {
+  const runtimeDir = process.env.XDG_RUNTIME_DIR || "/tmp";
   App.start({
     instanceName: "neonic-shell",
-    css: "/tmp/neonic-shell.css",
+    css: `${runtimeDir}/neonic-shell.css`,
     main() {
       Bar();
       Launcher();

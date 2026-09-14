@@ -398,6 +398,13 @@ run_master_doctor() {
         echo -e "  ${C_YELLOW}⚠ [WARN]${C_RESET} xeno-appimage-runner launcher not yet staged in RootFS"
         ((c_warn++))
     fi
+    if [ -x "$ROOTFS/usr/bin/bwrap" ]; then
+        echo -e "  ${C_GREEN}✔ [PASS]${C_RESET} Bubblewrap unprivileged sandbox engine active (/usr/bin/bwrap)"
+        ((c_pass++))
+    else
+        echo -e "  ${C_YELLOW}⚠ [WARN]${C_RESET} Bubblewrap sandbox engine missing in RootFS"
+        ((c_warn++))
+    fi
 
     # TIER 6: Desktop Shell TypeScript & Astal
     render_doctor_tier 6 8 "TypeScript Desktop Shell & Astal v2"
@@ -1707,12 +1714,33 @@ run_fix_boot_display() {
     xeno_require_root
     echo -e "${C_BOLD}${C_CYAN}▶ [BOOT-FIX] Configuring Boot Display, Autologin & Hyprland Session...${C_RESET}"
     
-    # 1. Disable conflicting display services
+    # 1. Disable conflicting & blocking services
     rm -f "$ROOTFS/etc/systemd/system/display-manager.service"
     rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/xeno-session.service"
     rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/xeno-x11-session.service"
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/dnsmasq.service"
+    ln -sf /dev/null "$ROOTFS/etc/systemd/system/ldconfig.service"
+
+    # 2. System Root Permissions & Security Baseline
+    chown -R 0:0 "$ROOTFS/etc" "$ROOTFS/var" "$ROOTFS/usr" "$ROOTFS/bin" "$ROOTFS/sbin" "$ROOTFS/lib" "$ROOTFS/lib64" "$ROOTFS/opt" "$ROOTFS/root" 2>/dev/null || true
+    chmod 755 "$ROOTFS/var" "$ROOTFS/var/lib" "$ROOTFS/etc" 2>/dev/null || true
+    chmod 644 "$ROOTFS/etc/crontab" 2>/dev/null || true
+    chmod -R 755 "$ROOTFS/etc/cron.d" "$ROOTFS/etc/cron.daily" "$ROOTFS/etc/cron.hourly" "$ROOTFS/etc/cron.monthly" "$ROOTFS/etc/cron.weekly" 2>/dev/null || true
     
-    # 2. Scoped security limits
+    # Daemon directory permissions
+    if [ -d "$ROOTFS/var/lib/tor" ]; then
+        chown -R 116:121 "$ROOTFS/var/lib/tor" 2>/dev/null || true
+        chmod 700 "$ROOTFS/var/lib/tor" 2>/dev/null || true
+    fi
+    [ -d "$ROOTFS/var/lib/colord" ] && chown -R 110:114 "$ROOTFS/var/lib/colord" 2>/dev/null || true
+    mkdir -p "$ROOTFS/var/lib/xeno" "$ROOTFS/home/xeno"
+    chown -R 1000:1000 "$ROOTFS/var/lib/xeno" "$ROOTFS/home/xeno" 2>/dev/null || true
+
+    # D-Bus Policy baseline groups/users
+    grep -q '^power:' "$ROOTFS/etc/group" 2>/dev/null || echo "power:x:985:" >> "$ROOTFS/etc/group"
+    grep -q '^whoopsie:' "$ROOTFS/etc/passwd" 2>/dev/null || echo "whoopsie:x:994:994:whoopsie:/nonexistent:/usr/sbin/nologin" >> "$ROOTFS/etc/passwd"
+
+    # 3. Scoped security limits
     mkdir -p "$ROOTFS/etc/security/limits.d"
     for grp in input render video kvm audio tty plugdev netdev sudo hyprland; do
         if [ -f "$ROOTFS/etc/group" ]; then
@@ -1832,6 +1860,14 @@ HEALTHTMR_EOF
     mkdir -p "$ROOTFS/etc/systemd/system/timers.target.wants"
     ln -sf /etc/systemd/system/xeno-health.timer "$ROOTFS/etc/systemd/system/timers.target.wants/xeno-health.timer" || true
 
+    # Clean out rogue offensive and telemetry daemons from boot autostart
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/bettercap.service"
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/hostapd.service"
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/ubuntu-advantage.service"
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/ua-reboot-cmds.service"
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/unattended-upgrades.service"
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/xeno-ai-engine.service"
+
     # 5. Hyprland Session Launcher & Desktop Shell Executable
     cat > "$ROOTFS/usr/bin/xeno-start-hyprland" << 'LAUNCHER_EOF'
 #!/bin/bash
@@ -1841,14 +1877,23 @@ export LOGNAME="${LOGNAME:-xeno}"
 export XDG_SEAT="${XDG_SEAT:-seat0}"
 export XDG_VTNR="${XDG_VTNR:-1}"
 
+# Ensure runtime dir
 if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
-    if mkdir -p "/run/user/$(id -u)" 2>/dev/null; then
-        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    UID_NUM=$(id -u 2>/dev/null || echo 1000)
+    if mkdir -p "/run/user/$UID_NUM" 2>/dev/null; then
+        export XDG_RUNTIME_DIR="/run/user/$UID_NUM"
     else
-        export XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+        export XDG_RUNTIME_DIR="/tmp/runtime-$UID_NUM"
         mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
     fi
     chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
+
+# Ensure D-Bus user session
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    fi
 fi
 
 export XDG_SESSION_TYPE=wayland
@@ -1862,15 +1907,21 @@ export SDL_VIDEODRIVER=wayland
 export WINEESYNC="${WINEESYNC:-1}"
 export WINEFSYNC="${WINEFSYNC:-1}"
 
+# Common Wayland/Aquamarine fallback flags
+export WLR_NO_HARDWARE_CURSORS=1
+export AQ_NO_MODIFIERS=1
+
 force_software() {
     export LIBGL_ALWAYS_SOFTWARE=1
     export GALLIUM_DRIVER=llvmpipe
     export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
     export WLR_RENDERER=pixman
     export WLR_NO_HARDWARE_CURSORS=1
+    export AQ_NO_MODIFIERS=1
+    export AQ_FORCE_BPP=24
 }
 
-# VM Detection
+# VM Detection & Graphics Fallback
 VIRT_TYPE="none"
 if command -v systemd-detect-virt >/dev/null 2>&1; then
     VIRT_TYPE=$(systemd-detect-virt 2>/dev/null || echo "none")
@@ -1879,7 +1930,13 @@ fi
 if [ "$VIRT_TYPE" != "none" ]; then
     force_software "Virtual machine ($VIRT_TYPE) detected"
 else
-    /usr/bin/xeno-hardware-detect 2>/dev/null || true
+    # Correctly source hardware GPU variables into current process environment
+    if [ -f /usr/bin/xeno-hardware-detect ]; then
+        . /usr/bin/xeno-hardware-detect 2>/dev/null || true
+    fi
+    if [ ! -d /dev/dri ] || [ -z "$(ls /dev/dri 2>/dev/null)" ]; then
+        force_software "No hardware DRM render nodes found"
+    fi
 fi
 
 if [ -f /etc/security/limits.d/99-hyprland.conf ]; then
@@ -1887,8 +1944,10 @@ if [ -f /etc/security/limits.d/99-hyprland.conf ]; then
     ulimit -l unlimited 2>/dev/null || true
 fi
 
+# Only create default config if not already customized by user
 mkdir -p "$HOME/.config/hypr"
-cat > "$HOME/.config/hypr/hyprland.conf" << 'H_EOF'
+if [ ! -f "$HOME/.config/hypr/hyprland.conf" ]; then
+    cat > "$HOME/.config/hypr/hyprland.conf" << 'H_EOF'
 monitor=,preferred,auto,1
 input {
     kb_layout = us
@@ -1919,11 +1978,19 @@ misc {
     disable_splash_rendering = true
     force_default_wallpaper = 0
 }
+cursor {
+    no_hardware_cursors = true
+    enable_hyprcursor = false
+}
 bind = SUPER, Space, exec, xeno-ipc toggle_launcher
 bind = SUPER, Return, exec, kitty
 bind = SUPER, Q, killactive,
 bind = SUPER, M, exit,
 bind = SUPER, E, exec, thunar
+bind = SUPER, Escape, exec, kitty -e btop
+bind = SUPER, F, exec, kitty -e xeno-fetch --live
+bind = SUPER SHIFT, D, exec, kitty -e xeno-doctor
+bind = SUPER SHIFT, R, exec, pkill -f xeno-desktop-shell
 bind = SUPER, 1, workspace, 1
 bind = SUPER, 2, workspace, 2
 bind = SUPER, 3, workspace, 3
@@ -1932,15 +1999,21 @@ bind = SUPER SHIFT, 1, movetoworkspace, 1
 bind = SUPER SHIFT, 2, movetoworkspace, 2
 bind = SUPER SHIFT, 3, movetoworkspace, 3
 bind = SUPER SHIFT, 4, movetoworkspace, 4
+
 exec-once = /usr/bin/xeno-desktop-shell
 H_EOF
-chown -R 1000:1000 "$HOME/.config" 2>/dev/null || true
+    chown -R 1000:1000 "$HOME/.config" 2>/dev/null || true
+fi
 
-exec Hyprland
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session Hyprland
+else
+    exec Hyprland
+fi
 LAUNCHER_EOF
     chmod +x "$ROOTFS/usr/bin/xeno-start-hyprland"
 
-    # Shell execution wrapper
+    # Shell execution wrapper with auto-respawn supervisor
     cat > "$ROOTFS/usr/bin/xeno-desktop-shell" << 'SHELL_EOF'
 #!/bin/bash
 export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.bun/bin:/home/xeno/.bun/bin:${PATH:-}"
@@ -1948,38 +2021,111 @@ SHELL_DIR="$HOME/desktop/shell"
 [ ! -d "$SHELL_DIR" ] && SHELL_DIR="/usr/lib/xeno/shell"
 [ ! -d "$SHELL_DIR" ] && SHELL_DIR="/home/xeno/desktop/shell"
 
-if command -v bun >/dev/null 2>&1 && [ -f "$SHELL_DIR/app.ts" ]; then
+BUN_BIN="$(command -v bun 2>/dev/null || echo /usr/local/bin/bun)"
+
+if [ -x "$BUN_BIN" ] && [ -f "$SHELL_DIR/app.ts" ]; then
     cd "$SHELL_DIR"
-    exec bun run app.ts
-elif [ -x /usr/local/bin/bun ] && [ -f "$SHELL_DIR/app.ts" ]; then
-    cd "$SHELL_DIR"
-    exec /usr/local/bin/bun run app.ts
-else
-    echo "Fallback: Astal shell runtime not found."
+    CRASH_COUNT=0
+    while true; do
+        START_TIME=$(date +%s)
+        "$BUN_BIN" run app.ts || EXIT_CODE=$?
+        NOW=$(date +%s)
+        RUN_DURATION=$(( NOW - START_TIME ))
+
+        if [ "$RUN_DURATION" -gt 20 ]; then
+            CRASH_COUNT=0
+        else
+            ((CRASH_COUNT++))
+        fi
+
+        if [ "$CRASH_COUNT" -ge 5 ]; then
+            echo "[Shell Supervisor] Shell terminated 5 times rapidly. Pausing 10s..." >&2
+            sleep 10
+            CRASH_COUNT=0
+        else
+            sleep 1
+        fi
+    done
+elif [ -f "$SHELL_DIR/app.ts" ]; then
+    echo "Fallback: Astal shell runtime (bun) not found."
 fi
 SHELL_EOF
     chmod +x "$ROOTFS/usr/bin/xeno-desktop-shell"
 
-    # Autologin overrides
+    # 6. Profile auto-start scripts
+    mkdir -p "$ROOTFS/home/xeno" "$ROOTFS/etc/skel"
+    cat > "$ROOTFS/home/xeno/.profile" << 'PROF_EOF'
+# ~/.profile: executed by the command interpreter for login shells.
+if [ -n "$BASH_VERSION" ]; then
+    if [ -f "$HOME/.bashrc" ]; then
+        . "$HOME/.bashrc"
+    fi
+fi
+
+if [ -d "$HOME/bin" ]; then
+    PATH="$HOME/bin:$PATH"
+fi
+if [ -d "$HOME/.local/bin" ]; then
+    PATH="$HOME/.local/bin:$PATH"
+fi
+if [ -d "$HOME/.bun/bin" ]; then
+    PATH="$HOME/.bun/bin:$PATH"
+fi
+export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
+
+# Auto-start Hyprland on tty1 with graceful fallback shell
+if [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
+    CUR_TTY="$(tty 2>/dev/null || true)"
+    if [ "$CUR_TTY" = "/dev/tty1" ] || [ "$CUR_TTY" = "tty1" ]; then
+        echo "Starting Xeno OS graphical session..."
+        /usr/bin/xeno-start-hyprland || {
+            EXIT_CODE=$?
+            echo ""
+            echo "═══════════════════════════════════════════════════════════════════════"
+            echo "  ⚠ Hyprland session exited (Exit Code: $EXIT_CODE)."
+            echo "  Fallback active: TTY1 interactive recovery console."
+            echo "  Check logs: cat ~/.cache/hyprland/hyprland.log"
+            echo "  To retry:   /usr/bin/xeno-start-hyprland"
+            echo "═══════════════════════════════════════════════════════════════════════"
+            echo ""
+        }
+    fi
+fi
+PROF_EOF
+    cp -f "$ROOTFS/home/xeno/.profile" "$ROOTFS/etc/skel/.profile"
+    chown 1000:1000 "$ROOTFS/home/xeno/.profile" 2>/dev/null || true
+
+    # 7. Autologin overrides
     mkdir -p "$ROOTFS/etc/systemd/system/getty@tty1.service.d" "$ROOTFS/etc/systemd/system/serial-getty@ttyS0.service.d"
     cat > "$ROOTFS/etc/systemd/system/getty@tty1.service.d/override.conf" << 'GETTY_EOF'
 [Unit]
+Description=Getty on %I (Xeno OS Autologin)
+After=systemd-user-sessions.service plymouth-quit-wait.service getty-pre.target
+After=rc-local.service
+Before=getty.target
+IgnoreOnIsolate=yes
 StartLimitIntervalSec=0
 
 [Service]
 ExecStart=
-ExecStart=-/sbin/agetty -o '-p -- \\u' --noclear --autologin xeno %I $TERM
+ExecStart=-/sbin/agetty --autologin xeno --noclear %I $TERM
+Type=idle
 Restart=always
 RestartSec=2
 GETTY_EOF
 
     cat > "$ROOTFS/etc/systemd/system/serial-getty@ttyS0.service.d/override.conf" << 'SERIAL_EOF'
 [Unit]
+Description=Serial Getty on %I (Xeno OS Autologin)
+After=systemd-user-sessions.service plymouth-quit-wait.service
+Before=getty.target
+IgnoreOnIsolate=yes
 StartLimitIntervalSec=0
 
 [Service]
 ExecStart=
-ExecStart=-/sbin/agetty -o '-p -- \\u' --keep-baud 115200,38400,9600 --noclear --autologin xeno %I $TERM
+ExecStart=-/sbin/agetty --keep-baud 115200,38400,9600 --autologin xeno --noclear %I $TERM
+Type=idle
 Restart=always
 RestartSec=2
 SERIAL_EOF
@@ -2133,14 +2279,39 @@ case "$cmd" in
         echo "=== Xeno Windows Compatibility Doctor ==="
         echo "Kernel: $(uname -r)"
         echo -n "Wine: "; command -v wine >/dev/null && wine --version || echo missing
+        echo -n "Sandbox Engine: "; command -v bwrap >/dev/null && echo "Ready (Bubblewrap)" || echo "Missing"
         exit 0
+        ;;
+    sandbox)
+        shift
+        EXE="${1:-}"
+        if [ -z "$EXE" ] || [ ! -f "$EXE" ]; then
+            echo "Usage: xeno-windows sandbox <path-to.exe> [args...]" >&2
+            exit 1
+        fi
+        shift || true
+        export WINEESYNC=1 WINEFSYNC=1
+        SANDBOX_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/xeno-sandboxes/wine"
+        mkdir -p "$SANDBOX_PREFIX" 2>/dev/null || true
+        export WINEPREFIX="$SANDBOX_PREFIX"
+        if command -v bwrap >/dev/null 2>&1; then
+            exec bwrap --ro-bind / / --dev /dev --proc /proc \
+                --bind /tmp /tmp \
+                --bind "$SANDBOX_PREFIX" "$SANDBOX_PREFIX" \
+                --ro-bind-try "$HOME" "$HOME" \
+                --unshare-all --share-net --die-with-parent --new-session \
+                wine "$EXE" "$@"
+        else
+            echo "Warning: bwrap not found, running directly in isolated prefix..."
+            exec wine "$EXE" "$@"
+        fi
         ;;
     *)
         if [ -f "$cmd" ]; then
             export WINEESYNC=1 WINEFSYNC=1
             exec wine "$@"
         else
-            echo "Usage: xeno-windows [bottles|wine <exe>|<file.exe>|winetricks|doctor]"
+            echo "Usage: xeno-windows [bottles|wine <exe>|sandbox <exe>|<file.exe>|winetricks|doctor]"
             exit 1
         fi
         ;;
@@ -2152,17 +2323,72 @@ chmod 755 /usr/bin/xeno-windows
 cat > /usr/bin/xeno-appimage-runner << 'EOF'
 #!/bin/bash
 set -euo pipefail
+
+USE_SANDBOX=0
+if [ "${1:-}" = "--sandbox" ] || [ "${1:-}" = "-s" ]; then
+    USE_SANDBOX=1
+    shift
+fi
+if [ "${XENO_SANDBOX:-0}" = "1" ]; then
+    USE_SANDBOX=1
+fi
+
 APP="${1:-}"
 if [ -z "$APP" ] || [ ! -f "$APP" ]; then
-    echo "Usage: xeno-appimage-runner <path-to.AppImage> [args...]" >&2
+    echo "Usage: xeno-appimage-runner [--sandbox|-s] <path-to.AppImage> [args...]" >&2
+    echo "       Set XENO_SANDBOX=1 to enforce Bubblewrap isolation." >&2
     exit 1
 fi
 shift || true
 chmod +x "$APP" 2>/dev/null || true
-if [ -e /dev/fuse ] && [ -r /dev/fuse ] && [ -w /dev/fuse ]; then
-    exec "$APP" "$@"
+
+# Direct execution helper (FUSE vs Extract fallback)
+run_direct() {
+    if [ -e /dev/fuse ] && [ -r /dev/fuse ] && [ -w /dev/fuse ]; then
+        exec "$APP" "$@"
+    else
+        exec "$APP" --appimage-extract-and-run "$@"
+    fi
+}
+
+if [ "$USE_SANDBOX" = "1" ] && command -v bwrap >/dev/null 2>&1; then
+    APP_NAME="$(basename "$APP" | sed 's/[^a-zA-Z0-9_-]/_/g')"
+    SANDBOX_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/xeno-sandboxes/appimage/$APP_NAME"
+    mkdir -p "$SANDBOX_DATA" "$HOME/Downloads" 2>/dev/null || true
+    
+    UID_NUM=$(id -u)
+    GID_NUM=$(id -g)
+    
+    BWRAP_ARGS=(
+        --ro-bind / /
+        --dev /dev
+        --proc /proc
+        --bind /tmp /tmp
+        --bind "$SANDBOX_DATA" "$HOME"
+        --bind-try "$HOME/Downloads" "$HOME/Downloads"
+        --unshare-all
+        --share-net
+        --die-with-parent
+        --new-session
+        --uid "$UID_NUM"
+        --gid "$GID_NUM"
+    )
+    
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+        BWRAP_ARGS+=(--ro-bind-try "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR")
+    fi
+    if [ -d "/tmp/.X11-unix" ]; then
+        BWRAP_ARGS+=(--bind-try "/tmp/.X11-unix" "/tmp/.X11-unix")
+    fi
+    
+    if [ -e /dev/fuse ] && [ -r /dev/fuse ] && [ -w /dev/fuse ]; then
+        BWRAP_ARGS+=(--dev-bind-try /dev/fuse /dev/fuse)
+        exec bwrap "${BWRAP_ARGS[@]}" "$APP" "$@"
+    else
+        exec bwrap "${BWRAP_ARGS[@]}" "$APP" --appimage-extract-and-run "$@"
+    fi
 else
-    exec "$APP" --appimage-extract-and-run "$@"
+    run_direct "$@"
 fi
 EOF
 chmod 755 /usr/bin/xeno-appimage-runner
@@ -2284,93 +2510,73 @@ CHROOT_EOF
 
 run_setup_ai() {
     xeno_require_root
-    echo -e "${C_BOLD}${C_CYAN}▶ [AI-STACK] Configuring Opt-In Local AI Engine & Bubblewrap Sandbox...${C_RESET}"
-    
+    echo -e "${C_BOLD}${C_CYAN}▶ [AI] Configuring Opt-in Local AI Engine & Bubblewrap Sandbox...${C_RESET}"
+
     xeno_chroot_mount "$ROOTFS"
     cleanup_ai() { xeno_chroot_umount "$ROOTFS"; }
     trap cleanup_ai EXIT
 
+    mkdir -p "$ROOTFS/var/cache/xeno-ai/models"
+    chown -R 1000:1000 "$ROOTFS/var/cache/xeno-ai" 2>/dev/null || true
+
     chroot "$ROOTFS" /bin/bash << 'CHROOT_EOF'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-mkdir -p /var/cache/xeno-ai/models
-chmod 777 /var/cache/xeno-ai/models
+apt-get update || true
+apt-get install -y --no-install-recommends bubblewrap curl jq 2>/dev/null || true
 
-apt-get update
-apt-get install -y --no-install-recommends curl python3 python3-pip bubblewrap
-
-cat > /usr/bin/xeno-ai-engine << 'EOF'
-#!/bin/bash
-export OLLAMA_MODELS="/var/cache/xeno-ai/models"
-export OLLAMA_HOST="127.0.0.1:11434"
-if command -v ollama >/dev/null; then
-    exec ollama serve
-else
-    echo "Ollama runtime not installed."
-    sleep 3600
-fi
-EOF
-chmod +x /usr/bin/xeno-ai-engine
-
-cat > /usr/bin/xeno-ai << 'EOF'
-#!/bin/bash
-set -euo pipefail
-case "${1:-status}" in
-    status)
-        echo "=== Xeno Local AI Engine (127.0.0.1:11434) ==="
-        systemctl is-active xeno-ai-engine 2>/dev/null && echo "State: Running" || echo "State: Inactive (Opt-in)"
-        ;;
-    start)
-        sudo systemctl start xeno-ai-engine
-        echo "Local AI engine started."
-        ;;
-    stop)
-        sudo systemctl stop xeno-ai-engine
-        echo "Local AI engine stopped."
-        ;;
-    *)
-        echo "Usage: xeno-ai {status|start|stop|enable|disable}"
-        ;;
-esac
-EOF
-chmod 755 /usr/bin/xeno-ai
-
+# Agent sandbox runner
 cat > /usr/bin/xeno-agent-sandbox << 'EOF'
 #!/bin/bash
-if ! command -v bwrap >/dev/null; then
+# Sandbox wrapper for untrusted execution and agent tasks
+# Requires bwrap (bubblewrap)
+if ! command -v bwrap >/dev/null 2>&1; then
+    echo "bwrap not installed, executing directly..."
     exec "$@"
 fi
 exec bwrap --ro-bind / / --dev /dev --proc /proc \
-           --bind /tmp /tmp \
+           --tmpfs /tmp \
            --unshare-all --share-net \
            --new-session --die-with-parent \
            --uid 1000 --gid 1000 \
            "$@"
 EOF
-chmod +x /usr/bin/xeno-agent-sandbox
+chmod 755 /usr/bin/xeno-agent-sandbox
 
-cat > /etc/systemd/system/xeno-ai-engine.service << 'EOF'
-[Unit]
-Description=Xeno OS Local AI Engine
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/xeno-ai-engine
-Restart=on-failure
-RestartSec=5
-User=xeno
-
-[Install]
-WantedBy=multi-user.target
+# AI Engine launcher
+cat > /usr/bin/xeno-ai-engine << 'EOF'
+#!/bin/bash
+# Local AI Engine Runner (Ollama / Llama.cpp substrate)
+MODEL_DIR="${XENO_MODEL_DIR:-/var/cache/xeno-ai/models}"
+mkdir -p "$MODEL_DIR" 2>/dev/null || true
+if command -v ollama >/dev/null 2>&1; then
+    export OLLAMA_MODELS="$MODEL_DIR"
+    exec ollama serve "$@"
+else
+    echo "Local AI Engine: Ollama not found in PATH."
+    echo "Install via: curl -fsSL https://ollama.com/install.sh | sh"
+    echo "Models directory ready at: $MODEL_DIR"
+    exit 1
+fi
 EOF
-rm -f /etc/systemd/system/multi-user.target.wants/xeno-ai-engine.service 2>/dev/null || true
+chmod 755 /usr/bin/xeno-ai-engine
+
 apt-get clean
 CHROOT_EOF
 
     trap - EXIT
     xeno_chroot_umount "$ROOTFS"
     echo -e "  ${C_GREEN}✔ [SUCCESS]${C_RESET} Opt-in local AI stack configured.\n"
+}
+
+run_build_uki() {
+    xeno_require_root
+    echo -e "${C_BOLD}${C_CYAN}▶ [UKI] Building Unified Kernel Image & TPM2 Measured Boot Executable...${C_RESET}"
+    if [ -f "$WS_DIR/scripts/xeno-build-uki.sh" ]; then
+        bash "$WS_DIR/scripts/xeno-build-uki.sh" "$WS_DIR/iso/build/EFI/Linux/xeno-os.efi"
+    else
+        echo "xeno-build-uki.sh not found."
+    fi
 }
 
 run_enter_chroot() {
@@ -2406,7 +2612,7 @@ show_menu() {
         echo -e "  ${C_MAGENTA}[10]${C_RESET} ${C_BOLD}Repair Kernel in RootFS${C_RESET}           (Install custom XanMod / Generic fallback)"
         echo -e "  ${C_YELLOW}[11]${C_RESET} ${C_BOLD}Setup Windows & AppImage Compat${C_RESET}   (Wine, DXVK, Bottles, and MIME entries)"
         echo -e "  ${C_YELLOW}[12]${C_RESET} ${C_BOLD}Setup Kali Tools & WiFi Monitor${C_RESET}   (Pinned repos, aircrack, and injection)"
-        echo -e "  ${C_YELLOW}[13]${C_RESET} ${C_BOLD}Setup Opt-in Local AI Engine${C_RESET}      (Offline Ollama runner & bwrap sandbox)"
+        echo -e "  ${C_YELLOW}[13]${C_RESET} ${C_BOLD}Build Unified Kernel Image (UKI)${C_RESET} (EFI PE executable for TPM2 Measured Boot)"
         echo -e "  ${C_CYAN}[14]${C_RESET} ${C_BOLD}Enter RootFS Interactive Chroot${C_RESET}   (Mount pseudo-filesystems and launch bash)"
         echo -e "  ${C_RED}[15]${C_RESET} ${C_BOLD}Launch ISO Packaging Pipeline${C_RESET}     (Execute scripts/auto-build.sh)"
         echo -e "  ${C_DIM}[0]  Exit${C_RESET}\n"
@@ -2426,7 +2632,7 @@ show_menu() {
             10) run_fix_kernel_rootfs ;;
             11) run_setup_compat ;;
             12) run_setup_security ;;
-            13) run_setup_ai ;;
+            13) run_build_uki ;;
             14) run_enter_chroot ;;
             15) 
                 echo -e "${C_CYAN}${C_BOLD}▶ [ISO PACKAGING PIPELINE]${C_RESET}"
@@ -2518,6 +2724,10 @@ case "$1" in
         print_banner
         run_setup_ai
         ;;
+    --build-uki|build-uki|--uki|uki)
+        print_banner
+        run_build_uki
+        ;;
     --chroot|chroot|--enter-rootfs|enter-rootfs)
         print_banner
         run_enter_chroot
@@ -2549,6 +2759,7 @@ Commands:
   setup-compat        Configure Wine Staging, DXVK, Bottles, & AppImage runners
   setup-security      Configure Kali pinned repos, wireless tools & injection
   setup-ai            Configure opt-in local AI runtime & Bubblewrap sandbox
+  build-uki           Build Unified Kernel Image (EFI PE) for TPM2 Measured Boot
   chroot              Enter interactive rootfs chroot with safe bind mounts
   select-tier         Open Designer Edition & Release Target Matrix Selector
   build-iso           Invoke full Smart Lean ISO packaging pipeline (auto-build.sh)

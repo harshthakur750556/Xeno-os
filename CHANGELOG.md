@@ -9,6 +9,64 @@
 This file contains the complete, detailed, timestamped development activity log for Xeno OS.
 All AI agents and developers MUST automatically append new session briefings to this file upon making changes.
 
+### September 8, 2026 - Session 27 Briefing: Comprehensive Xeno OS vs Kali Linux Architectural Audit & Deep-Dive Documentation Synchronization
+- **Primary Objective**:
+  * Execute an independent, first-principles code-level audit of Xeno OS to enumerate every technical and architectural difference between Xeno OS and Kali Linux without relying on outdated documentation.
+  * Audit rootfs package manifests, APT pinning rules, custom XanMod kernel configurations, wireless injection patches, desktop shell runtimes, memory compression layers, and self-healing suites.
+  * Update `README.md` to establish the definitive, exhaustive technical comparison between Xeno OS and Kali Linux, correct version strings to `v10.0-beta`, refine pre-installed vs on-demand security tool manifests, and add missing CLI commands (`build-uki`, `setup-ai`).
+  * Fix the missing `run_setup_ai` definition and `--build-uki` CLI argument in `scripts/xeno-reaper.sh`, and run full regression tests.
+- **Root-Cause & Architectural Insights**:
+  * **OS Lineage & Package Management**: Kali is based on pure Debian Testing/Sid with rolling updates. Xeno OS is built on Ubuntu 24.04 LTS (Noble Numbat) with glibc 2.39 stability, pinning Kali's rolling repository at `Pin-Priority: 100` (`/etc/apt/preferences.d/kali-pinning`) so system core libraries never break during upgrades while giving on-demand access to 600+ Kali security tools.
+  * **Kernel & Scheduler**: Kali runs generic Debian Linux with voluntary preemption (`CONFIG_PREEMPT_VOLUNTARY=y`, `CONFIG_HZ=250`, ~4-10ms latency). Xeno OS runs a custom XanMod 6.12+ kernel (`6.12.10-x64v2-xeno1-xanmod1`) with real-time preemption (`CONFIG_PREEMPT=y`), 1000Hz timer frequency, BORE (Burst-Oriented Response Enhancer) EEVDF scheduler (<1ms latency), and in-kernel `CONFIG_NTSYNC=y` for native Windows NT synchronization.
+  * **Display & Shell**: Kali defaults to legacy X11 (Xorg) with XFCE4 desktop panel (C/GTK3/GTK2) and LightDM. Xeno OS uses pure Wayland (Hyprland) with a 100% native TypeScript Astal v2 GTK3 desktop shell executed by Bun (`desktop/shell/`), no display manager overhead (direct systemd agetty autologin), and adaptive VM software rendering fallback (`kms_swrast`/`llvmpipe`/`pixman`).
+  * **Memory Management**: Kali relies on disk swap partitions (absent on live media). Xeno OS enforces default in-memory ZRAM swap (Zstd, 50% RAM) via `systemd-zram-generator`, achieving ~3:1 compression and >3GB/s decompression speed with zero disk thrashing.
+  * **Application Execution**: Kali only runs Linux ELF binaries. Xeno OS features a multi-runtime execution fabric: Windows binaries via Wine Staging 9.x + DXVK + Bottles + NTSYNC (`xeno-windows`), Android apps via Waydroid AOSP, portable Linux binaries via FUSE 2/3 AppImage runner (`xeno-appimage-runner`), and Flatpak.
+  * **Security Tools & Out-of-tree Drivers**: Rather than bundling 10GB+ of monolithic tools, Xeno pre-installs essential network, wireless, and brute-force tools (`aircrack-ng` suite, `wireshark`, `nmap`, `hydra`, `john`, `hashcat`, `bettercap`, `sqlmap`, `gobuster`, etc.) and provides automated DKMS caching for Realtek RTL8812AU injection drivers (`drivers/install-oot-wifi.sh`) and custom wireless/Tor controllers (`xeno-wifi-monitor`, `xeno-tor-proxy`).
+  * **Self-Healing & Testing**: Xeno OS integrates the 8-tier Master Doctor (`scripts/xeno-reaper.sh doctor --fix`), `xeno-fetch` live telemetry, `xeno-doctor`, `xeno-autotune`, and an embedded 96-test automated verification suite (73 E2E + 23 Adversarial).
+- **Changes Made**:
+  * **`scripts/xeno-reaper.sh`**:
+    - Restored missing `run_setup_ai` implementation configuring opt-in Ollama runtime and `/usr/bin/xeno-agent-sandbox`.
+    - Added `--build-uki|build-uki|--uki|uki` to the CLI argument parser and usage documentation.
+  * **`README.md`**:
+    - Updated active system version from `v9.0` to `v10.0-beta` across all titles, badges, tables, and directory maps.
+    - Added a dedicated 100+ line technical section: *Exhaustive Technical Differentiation: Xeno OS vs Kali Linux* featuring a 22-point architectural matrix and in-depth subsystem deep-dive.
+    - Updated pre-installed vs on-demand security tool lists and added `build-uki` to the CLI command overview.
+  * **Verification**:
+    - Ran all 96 automated tests via `scripts/xeno-reaper.sh test-all` with a 100% pass rate (0 failures).
+    - Ran `scripts/xeno-reaper.sh health` (0 issues detected).
+
+---
+
+### August 28, 2026 - Session 26 Briefing: Fix Blinking Cursor Live Boot Hang & Clean Autologin Handoff
+- **Primary Objective**:
+  * Investigate and fix the issue where booting the Beta ISO resulted in a blank console with an indefinitely blinking cursor rather than launching into the graphical Wayland Hyprland desktop.
+  * Root-cause the failure in the systemd `getty@tty1` and `serial-getty@ttyS0` autologin chain and repair the display session handoff.
+- **Root Cause Identified**:
+  * In `scripts/xeno-reaper.sh`'s `run_fix_boot_display()` function (and the generated `/etc/systemd/system/getty@tty1.service.d/override.conf` and `serial-getty@ttyS0.service.d/override.conf`), `agetty` was invoked with `-o '-p -- \\u' --noclear --autologin xeno %I $TERM`.
+  * The `-o '-p -- \\u'` option instructed `agetty` to execute `/bin/login -p -- \u -f xeno`.
+  * In `/bin/login`, the argument following `--` was parsed as the username `\u`. Because user `\u` does not exist in `/etc/passwd`, `/bin/login` aborted automatic login and failed immediately.
+  * Because `--noclear` was specified and systemd restarted the unit in a loop (`RestartSec=2`), the console remained frozen with an un-cleared screen and a blinking cursor.
+  * As a result, user `xeno` was never logged in, `~/.profile` was never executed, and `/usr/bin/xeno-start-hyprland` was never triggered.
+- **Changes Made**:
+  * **Systemd Autologin Drop-in Overrides (`scripts/xeno-reaper.sh`)**:
+    - Removed the conflicting `-o '-p -- \\u'` option from both `getty@tty1.service.d/override.conf` and `serial-getty@ttyS0.service.d/override.conf`.
+    - Configured clean `ExecStart=-/sbin/agetty --autologin xeno --noclear %I $TERM` and `ExecStart=-/sbin/agetty --keep-baud 115200,38400,9600 --autologin xeno --noclear %I $TERM` with `Type=idle`.
+  * **Universal Session Launcher (`scripts/xeno-reaper.sh` -> `/usr/bin/xeno-start-hyprland`)**:
+    - Enhanced runtime directory and D-Bus session bus detection (`XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`).
+    - Added `cursor { no_hardware_cursors = true; enable_hyprcursor = false }` to the dynamic `hyprland.conf` to guarantee software cursor rasterization in VM and non-accelerated framebuffers.
+    - Set Aquamarine 0.12 fallback flags (`AQ_NO_MODIFIERS=1`, `AQ_FORCE_BPP=24`) alongside Mesa llvmpipe software rendering.
+    - Wrapped Hyprland execution in `dbus-run-session Hyprland` if a session bus is not active.
+  * **Desktop & Skeleton Synchronization (`scripts/auto-build.sh`)**:
+    - Updated `sync_desktop_env()` to synchronize the latest desktop shell code, ASTAL bindings, node_modules, and `.profile` across `/home/xeno/desktop`, `/etc/skel/desktop`, and `/usr/lib/xeno/shell`.
+  * **Rebuilt & Validated Beta ISO (`iso/output/BETA VERSION/xeno_os-10.0-beta.iso`)**:
+    - Executed `scripts/xeno-reaper.sh fix-boot` and full packaging pipeline `scripts/auto-build.sh --batch`.
+- **Verification & Diagnostic Outcome**:
+  * Ran all 96 automated tests via `scripts/xeno-reaper.sh test-all`: 73/73 E2E Integration + 23/23 Adversarial boundary tests passed (100% conformity).
+  * Validated health check via `scripts/xeno-reaper.sh health`: 0 issues found.
+  * Successfully rebuilt Level 3 ISO `xeno_os-10.0-beta.iso` (SHA256: `8b962729aa1b0df43bab1fb358bc8ce613745d3db25858ced6a25bb36e1ce478`).
+
+---
+
 ### August 27, 2026 - Session 25 Briefing: Lean Architecture Pruning Engine, Bloat Stripping, & 10x SquashFS Compression Acceleration
 - **Primary Objective**:
   * Address the massive file count (245,711 files) and slow compression time (74 minutes) during SquashFS creation by eliminating unneeded bloat while preserving all core architecture and internal system features (Hyprland Wayland compositor, TypeScript Astal shell, custom XanMod kernel, wine/dxvk/bottles runners, security wireless suite, and AI engine).

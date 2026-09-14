@@ -863,6 +863,8 @@ fi
 # ── STAGE 5: Sync desktop & install feature stacks ───────────
 render_stage_progress 5
 sync_desktop_env() {
+    # 1. Sync desktop shell to /home/xeno/desktop and /etc/skel/desktop
+    mkdir -p "$ROOTFS/home/xeno/desktop" "$ROOTFS/etc/skel/desktop" "$ROOTFS/usr/lib/xeno/shell"
     rsync -a --delete \
         --exclude='*.local' \
         --exclude='.config/' \
@@ -871,9 +873,19 @@ sync_desktop_env() {
         --exclude='*.pyc' \
         --exclude='*.pyo' \
         --exclude='.pytest_cache' \
-        --exclude='node_modules' \
         --exclude='.git' \
         "$WS_DIR/desktop/" "$ROOTFS/home/xeno/desktop/"
+
+    rsync -a --delete \
+        --exclude='*.local' \
+        --exclude='.config/' \
+        --exclude='custom/' \
+        --exclude='__pycache__' \
+        --exclude='*.pyc' \
+        --exclude='*.pyo' \
+        --exclude='.pytest_cache' \
+        --exclude='.git' \
+        "$WS_DIR/desktop/" "$ROOTFS/etc/skel/desktop/"
 
     rsync -a --delete \
         --exclude='*.local' \
@@ -881,30 +893,42 @@ sync_desktop_env() {
         --exclude='*.pyc' \
         --exclude='*.pyo' \
         --exclude='.git' \
+        "$WS_DIR/desktop/shell/" "$ROOTFS/usr/lib/xeno/shell/"
+
+    # 2. Sync management scripts
+    rsync -a --delete \
+        --exclude='*.local' \
+        --exclude='__pycache__' \
+        --exclude='*.pyc' \
+        --exclude='*.pyo' \
+        --exclude='.git' \
         "$WS_DIR/scripts/" "$ROOTFS/home/xeno/scripts/"
-    chown -R 1000:1000 "$ROOTFS/home/xeno/desktop" "$ROOTFS/home/xeno/scripts" 2>/dev/null || true
+
+    # 3. Ensure profile and bashrc in /etc/skel match
+    [ -f "$ROOTFS/home/xeno/.profile" ] && cp -f "$ROOTFS/home/xeno/.profile" "$ROOTFS/etc/skel/.profile"
+    [ -f "$ROOTFS/home/xeno/.bashrc" ] && cp -f "$ROOTFS/home/xeno/.bashrc" "$ROOTFS/etc/skel/.bashrc"
+
+    chown -R 1000:1000 "$ROOTFS/home/xeno/desktop" "$ROOTFS/home/xeno/scripts" "$ROOTFS/etc/skel/desktop" 2>/dev/null || true
 
     rm -f "$ROOTFS/home/xeno/.bash_history" "$ROOTFS/home/xeno/.lesshst" "$ROOTFS/home/xeno/.python_history" 2>/dev/null || true
     rm -f "$ROOTFS/root/.bash_history" "$ROOTFS/root/.lesshst" 2>/dev/null || true
 }
 export -f sync_desktop_env
-run_with_spinner "Syncing desktop shell & management scripts to RootFS" 5 sync_desktop_env
+run_with_spinner "Syncing desktop shell & management scripts to RootFS & skel" 5 sync_desktop_env
 
 if [ "${XENO_SKIP_FEATURE_SETUP:-0}" != "1" ]; then
-    if [ ! -x "$ROOTFS/usr/bin/xeno-windows" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
-        run_with_spinner "Setting up Windows compatibility stack (Wine/DXVK/Bottles)" 6 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-compat
+    if [ ! -x "$ROOTFS/usr/bin/xeno-windows" ] || [ ! -x "$ROOTFS/usr/bin/xeno-appimage-runner" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
+        run_with_spinner "Setting up Windows & AppImage compatibility stack (Wine/DXVK/Bottles)" 6 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-compat
     fi
     if [ ! -x "$ROOTFS/usr/bin/xeno-wifi-monitor" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
         run_with_spinner "Setting up Security & wireless injection stack" 6 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-security
-    fi
-    if [ ! -x "$ROOTFS/usr/bin/xeno-ai-engine" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
-        run_with_spinner "Setting up Local AI Engine & Bubblewrap sandbox" 4 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-ai
     fi
     if [ -x "$WS_DIR/drivers/install-oot-wifi.sh" ]; then
         run_with_spinner "Building & installing Realtek RTL8812AU OOT injection driver" 4 env XENO_ROOTFS="$ROOTFS" bash "$WS_DIR/drivers/install-oot-wifi.sh"
     fi
 fi
 
+run_with_spinner "Configuring boot display, permissions & autologin" 4 bash "$WS_DIR/scripts/xeno-reaper.sh" fix-boot
 xeno_assert_no_broken_pkgs "$ROOTFS"
 
 # ── STAGE 6: Casper / Initramfs Live Boot Essentials ──────────
@@ -914,7 +938,7 @@ cleanup_mounts() { xeno_chroot_umount "$ROOTFS"; }
 trap cleanup_mounts EXIT
 
 build_casper_initramfs() {
-    chroot "$ROOTFS" /bin/bash << 'EOF'
+    env ACTIVE_TIER="${ACTIVE_TIER:-BETA}" chroot "$ROOTFS" /bin/bash << 'EOF'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get purge -y live-boot live-boot-initramfs-tools live-tools 2>/dev/null || true
@@ -929,9 +953,22 @@ zram-size = ram / 2
 compression-algorithm = zstd
 ZRAM_EOF
 
+# 6.2 Tier-Specific Packaging & Optimization
+if [ "${ACTIVE_TIER:-BETA}" = "BETA" ]; then
+    echo "▶ [TIER: BETA] Enforcing Lean Architecture & Pruning Heavy Non-Core Bloat..."
+    apt-get purge -y \
+        google-chrome-stable libreoffice-core libreoffice-common libreoffice-calc libreoffice-writer \
+        openjdk-21-jre-headless openjdk-21-jdk-headless default-jre-headless \
+        docker.io containerd inkscape \
+        llvm-16-dev golang-1.22-src \
+        linux-modules-extra-6.8.0-124-generic \
+        linux-modules-extra-6.8.0-136-generic \
+        linux-modules-extra-6.8.0-137-generic 2>/dev/null || true
+fi
+
 # 6.3 Bloat Removal
 apt-get purge -y snapd apport whoopsie cups geoclue-2.0 2>/dev/null || true
-apt-get autoremove -y 2>/dev/null || true
+apt-get autoremove -y --purge 2>/dev/null || true
 
 mkdir -p /etc/initramfs-tools
 for m in overlay squashfs zstd nls_utf8 isofs sr_mod sd_mod ahci; do
@@ -994,17 +1031,37 @@ serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1
 terminal_input serial console
 terminal_output serial console
 
-set timeout=0
+set timeout=5
 set default=0
+
 menuentry "Xeno OS (Universal)" {
-    linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os ---
+    linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os quiet splash ---
+    initrd /casper/initrd
+}
+
+menuentry "Xeno OS (Safe Graphics / Software Fallback - llvmpipe nomodeset)" {
+    linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os nomodeset xeno.software_render=1 ---
+    initrd /casper/initrd
+}
+
+menuentry "Xeno OS (Recovery Console / Single-User Mode)" {
+    linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os single systemd.unit=rescue.target ---
     initrd /casper/initrd
 }
 EOF
 
+# Stage Unified Kernel Image (UKI) for direct UEFI Secure Boot
+if [ -f "$WS_DIR/scripts/xeno-build-uki.sh" ]; then
+    mkdir -p "$WS_DIR/iso/build/EFI/Linux"
+    bash "$WS_DIR/scripts/xeno-build-uki.sh" "$WS_DIR/iso/build/EFI/Linux/xeno-os.efi" || true
+fi
+
 # ── STAGE 7: Optimization & Smart SquashFS Compression ───────
 render_stage_progress 7
 optimize_rootfs_caches() {
+    local active_kver="${KVER:-}"
+    local mod_dir="" dname="" loc="" lname=""
+
     # 1. Prune package manager caches & temporary runtime data
     rm -rf "$ROOTFS/var/cache/apt/archives"/* "$ROOTFS/var/lib/apt/lists"/* "$ROOTFS/var/cache"/* 2>/dev/null || true
     rm -rf "$ROOTFS/var/log"/* "$ROOTFS/var/tmp"/* "$ROOTFS/tmp"/* 2>/dev/null || true
@@ -1012,41 +1069,42 @@ optimize_rootfs_caches() {
     rm -rf "$ROOTFS/home"/*/.cache 2>/dev/null || true
 
     # 2. Prune obsolete kernel module trees (keep only active boot kernel & latest fallback)
-    local active_kver="${KVER:-}"
-    if [ -d "$ROOTFS/lib/modules" ]; then
-        for mod_dir in "$ROOTFS/lib/modules"/*; do
+    if [ -d "$ROOTFS/usr/lib/modules" ] || [ -d "$ROOTFS/lib/modules" ]; then
+        local mod_base="$ROOTFS/usr/lib/modules"
+        [ -d "$mod_base" ] || mod_base="$ROOTFS/lib/modules"
+        for mod_dir in "$mod_base"/*; do
             [ -d "$mod_dir" ] || continue
-            local dname
             dname=$(basename "$mod_dir")
             if [ -n "$active_kver" ] && [ "$dname" != "$active_kver" ] && [[ "$dname" != *"generic"* ]]; then
                 rm -rf "$mod_dir"
-            elif [[ "$dname" == "6.8.0-124-generic" ]] || [[ "$dname" == "6.8.0-136-generic" ]] || [[ "$dname" == "6.8.0-137-generic" ]]; then
+            elif [[ "$dname" == *"6.8.0-124"* ]] || [[ "$dname" == *"6.8.0-136"* ]] || [[ "$dname" == *"6.8.0-137"* ]]; then
                 rm -rf "$mod_dir"
             fi
         done
     fi
 
-    # 3. Prune Flatpak OSTree loose objects, build temp, and duplicate runtimes
-    rm -rf "$ROOTFS/var/lib/flatpak/repo/tmp"/* "$ROOTFS/var/lib/flatpak/repo/objects"/* 2>/dev/null || true
-    rm -rf "$ROOTFS/var/lib/flatpak/runtime"/*/*/*/Locale 2>/dev/null || true
+    # 3. Cleanly purge Flatpak OSTree loose objects & broken runtime inodes (Beta Edition is unbaked/lean)
+    if [ "${ACTIVE_TIER:-BETA}" = "BETA" ]; then
+        rm -rf "$ROOTFS/var/lib/flatpak/runtime"/* "$ROOTFS/var/lib/flatpak/app"/* "$ROOTFS/var/lib/flatpak/repo"/* 2>/dev/null || true
+        mkdir -p "$ROOTFS/var/lib/flatpak/repo" "$ROOTFS/var/lib/flatpak/runtime" "$ROOTFS/var/lib/flatpak/app" 2>/dev/null || true
+    fi
 
     # 4. Prune documentation, manual pages, help files, and info catalogs
     rm -rf "$ROOTFS/usr/share/doc"/* "$ROOTFS/usr/share/man"/* "$ROOTFS/usr/share/help"/* "$ROOTFS/usr/share/info"/* 2>/dev/null || true
     rm -rf "$ROOTFS/usr/share/gtk-doc"/* "$ROOTFS/usr/share/gnome/help"/* 2>/dev/null || true
 
     # 5. Prune C/C++ development headers & Go source trees (not needed in live runtime)
-    rm -rf "$ROOTFS/usr/include"/* "$ROOTFS/usr/src"/* "$ROOTFS/usr/share/go-"* 2>/dev/null || true
+    rm -rf "$ROOTFS/usr/include"/* "$ROOTFS/usr/src"/* "$ROOTFS/usr/share/go-"* "$ROOTFS/usr/lib/go-"* 2>/dev/null || true
     rm -rf "$ROOTFS/usr/local/lib/ollama/cuda_v12" "$ROOTFS/usr/local/lib/ollama/cuda_v13" 2>/dev/null || true
 
     # 6. Prune debug symbols & unused compilers
     rm -rf "$ROOTFS/usr/lib/debug" 2>/dev/null || true
-    rm -rf "$ROOTFS/usr/lib/llvm-14" "$ROOTFS/usr/lib/llvm-17" 2>/dev/null || true
+    rm -rf "$ROOTFS/usr/lib/llvm-14" "$ROOTFS/usr/lib/llvm-16/bin" "$ROOTFS/usr/lib/llvm-17" 2>/dev/null || true
 
     # 7. Prune non-English translations from /usr/share/locale (keeping en, en_US, en_GB)
     if [ -d "$ROOTFS/usr/share/locale" ]; then
         for loc in "$ROOTFS/usr/share/locale"/*; do
             [ -d "$loc" ] || continue
-            local lname
             lname=$(basename "$loc")
             case "$lname" in
                 en|en_US|en_GB|locale.alias|C|POSIX)
@@ -1079,7 +1137,7 @@ build_squashfs_image() {
         -e "proc/*" "sys/*" "dev/*" "tmp/*" "run/*" \
         -e "var/cache/*" "var/log/*" "var/tmp/*" "var/backups/*" "var/crash/*" \
         -e "var/lib/apt/lists/*" \
-        -e "var/lib/flatpak/repo/tmp/*" "var/lib/flatpak/repo/objects/*" \
+        -e "var/lib/flatpak/*" \
         -e "root/.cache/*" "root/.npm/*" "root/.cargo/*" \
         -e "home/*/.cache/*" "home/*/.npm/*" \
         -e "usr/share/doc/*" "usr/share/man/*" "usr/share/info/*" "usr/share/help/*" \
