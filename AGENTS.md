@@ -46,6 +46,12 @@ Custom Linux distribution (Ubuntu 24.04 / Noble) featuring a custom XanMod kerne
 | `sudo bash scripts/xeno-reaper.sh setup-ai` | Configures opt-in Ollama local AI runtime and Bubblewrap agent sandbox |
 | `sudo bash scripts/xeno-reaper.sh chroot` | Interactive chroot into rootfs with safe mount/trap handling |
 | `sudo bash drivers/install-oot-wifi.sh` | Builds and installs Realtek rtl8812au out-of-tree injection DKMS module |
+| `python3 scripts/xeno-reaper.py sos` | Generates 19-point SOS diagnostic debug archive (`sosreport` equivalent) |
+| `python3 scripts/xeno-reaper.py tune` | Dynamic kernel & hardware tuning profiles (`tuned` equivalent) |
+| `python3 scripts/xeno-reaper.py insights` | 16-Point automated enterprise security & kernel audit (`insights-client` equivalent) |
+| `python3 scripts/xeno-reaper.py crashes` | Crash, segfault, and failed systemd service telemetry scan (`apport` equivalent) |
+| `python3 scripts/xeno-reaper.py drivers` | Hardware bus prober & injection driver recommender (`ubuntu-drivers` equivalent) |
+| `python3 scripts/xeno-reaper.py packages` | Package dependency & DPKG database repair doctor (`reportbug` equivalent) |
 
 ---
 
@@ -97,7 +103,7 @@ Xeno-os/
 ├── iso/              # ISO build directory (build/casper/, output/ALPHA, output/BETA, version.txt)
 ├── kernel/           # XanMod patches (0001, 0002, 0003), configs, cache/, build-kernel.sh, validate-kernel-deb.sh
 ├── rootfs/           # Ubuntu 24.04 LTS (Noble) debootstrap root filesystem
-├── scripts/          # auto-build.sh (ISO packaging), lib-chroot.sh, and xeno-reaper.sh (Master Suite & Tests)
+├── scripts/          # auto-build.sh (ISO packaging), lib-chroot.sh, xeno-reaper.sh & xeno-reaper.py (Diagnostic & Telemetry)
 ├── .cursorrules      # Core engineering guidelines & revision logs
 ├── .editorconfig     # Global formatting & indentation rules
 ├── AGENTS.md         # Developer & AI agent instructions

@@ -435,6 +435,7 @@ Xeno-os/
 ├── rootfs/                     # Ubuntu 24.04 LTS (Noble) debootstrap root filesystem
 ├── scripts/                    # Consolidated OS management & packaging suite
 │   ├── xeno-reaper.sh          # Master Command Center (Interactive TUI, Doctor, Embedded 96-Test Suite, & Setup Modules)
+│   ├── xeno-reaper.py          # Enterprise Diagnostic, Autotuning, & Telemetry Suite (sos, tune, insights, crashes, drivers, pkgs)
 │   ├── auto-build.sh           # Smart Lean ISO packaging pipeline (ZSTD L19 + Level 3)
 │   └── lib-chroot.sh           # Shared chroot mount/unmount utility library
 ├── .cursorrules                # AI engineer rules & memory log
@@ -624,7 +625,44 @@ sudo bash scripts/auto-build.sh --version=10.0-beta
 </details>
 
 <details open>
-<summary><b>3. QEMU Virtual Machine Testing</b></summary>
+<summary><b>3. Enterprise Diagnostic, Tuning &amp; Telemetry Suite (Python Engine: `scripts/xeno-reaper.py`)</b></summary>
+
+Integrates functionality inspired by enterprise Linux standard diagnostic tools (`sosreport`, `tuned`, `insights-client`, `apport`, `ubuntu-drivers`, `reportbug`) into a zero-external-dependency, standard library Python 3 engine. Accessible directly or via `scripts/xeno-reaper.sh`:
+
+```bash
+# Generate 19-point SOS debug archive tar.gz with SHA256 checksum (sosreport equivalent)
+python3 scripts/xeno-reaper.py sos [output_dir]
+# Or via Bash wrapper:
+bash scripts/xeno-reaper.sh sos
+
+# Dynamic system autotuner with adaptive performance, gaming, powersave profiles (tuned equivalent)
+python3 scripts/xeno-reaper.py tune [status|performance|gaming|powersave|audit]
+bash scripts/xeno-reaper.sh tune
+
+# Execute 16-point enterprise configuration & security audit with score gauge (insights-client equivalent)
+python3 scripts/xeno-reaper.py insights
+bash scripts/xeno-reaper.sh insights
+
+# Scan recent system crashes, dmesg segfaults, coredumps, and failed units (apport equivalent)
+python3 scripts/xeno-reaper.py crashes
+bash scripts/xeno-reaper.sh crashes
+
+# Probe PCI/USB buses, GPU hardware, and wireless injection modules (ubuntu-drivers equivalent)
+python3 scripts/xeno-reaper.py drivers
+bash scripts/xeno-reaper.sh drivers
+
+# Inspect DPKG state, repository integrity, and auto-repair broken packages (reportbug equivalent)
+python3 scripts/xeno-reaper.py packages [--fix]
+bash scripts/xeno-reaper.sh packages
+
+# Run all enterprise diagnostic engines sequentially in a single pass
+python3 scripts/xeno-reaper.py all
+bash scripts/xeno-reaper.sh all
+```
+</details>
+
+<details open>
+<summary><b>4. QEMU Virtual Machine Testing</b></summary>
 
 ```bash
 # Launch built ISO in graphical Wayland mode
@@ -636,7 +674,7 @@ bash run-qemu.sh --terminal
 </details>
 
 <details open>
-<summary><b>4. Automated Test Suite (All 96 Tests)</b></summary>
+<summary><b>5. Automated Test Suite (All 96 Tests)</b></summary>
 
 ```bash
 # Run complete test suite (73 E2E Integration + 23 Adversarial IPC tests)

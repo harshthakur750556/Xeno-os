@@ -2615,9 +2615,16 @@ show_menu() {
         echo -e "  ${C_YELLOW}[13]${C_RESET} ${C_BOLD}Build Unified Kernel Image (UKI)${C_RESET} (EFI PE executable for TPM2 Measured Boot)"
         echo -e "  ${C_CYAN}[14]${C_RESET} ${C_BOLD}Enter RootFS Interactive Chroot${C_RESET}   (Mount pseudo-filesystems and launch bash)"
         echo -e "  ${C_RED}[15]${C_RESET} ${C_BOLD}Launch ISO Packaging Pipeline${C_RESET}     (Execute scripts/auto-build.sh)"
+        echo -e "\n  ${C_BLUE}── Enterprise Diagnostic, Tuning & Telemetry Suite (Python) ──${C_RESET}"
+        echo -e "  ${C_GREEN}[16]${C_RESET} ${C_BOLD}Generate SOS Diagnostic Archive${C_RESET} (sosreport equivalent)"
+        echo -e "  ${C_GREEN}[17]${C_RESET} ${C_BOLD}Dynamic System Tuner & Profiles${C_RESET} (tuned equivalent)"
+        echo -e "  ${C_GREEN}[18]${C_RESET} ${C_BOLD}16-Point Enterprise Insights${C_RESET}    (insights-client equivalent)"
+        echo -e "  ${C_GREEN}[19]${C_RESET} ${C_BOLD}Crash & Incident Telemetry Scan${C_RESET} (apport equivalent)"
+        echo -e "  ${C_GREEN}[20]${C_RESET} ${C_BOLD}Hardware Bus & Driver Prober${C_RESET}    (ubuntu-drivers equivalent)"
+        echo -e "  ${C_GREEN}[21]${C_RESET} ${C_BOLD}Package Manager Breakage Doctor${C_RESET} (reportbug equivalent)"
         echo -e "  ${C_DIM}[0]  Exit${C_RESET}\n"
 
-        read -rp "Enter choice [0-15]: " choice
+        read -rp "Enter choice [0-21]: " choice
         echo ""
         case "$choice" in
             1)  run_master_doctor 0 ;;
@@ -2649,6 +2656,12 @@ show_menu() {
                     *) sudo bash "$WS_DIR/scripts/auto-build.sh" ;;
                 esac
                 ;;
+            16) python3 "$WS_DIR/scripts/xeno-reaper.py" sos ;;
+            17) python3 "$WS_DIR/scripts/xeno-reaper.py" tune ;;
+            18) python3 "$WS_DIR/scripts/xeno-reaper.py" insights ;;
+            19) python3 "$WS_DIR/scripts/xeno-reaper.py" crashes ;;
+            20) python3 "$WS_DIR/scripts/xeno-reaper.py" drivers ;;
+            21) python3 "$WS_DIR/scripts/xeno-reaper.py" packages ;;
             0|q|exit)
                 echo "Exiting Xeno Reaper."
                 exit 0
@@ -2739,6 +2752,33 @@ case "$1" in
         shift || true
         exec sudo bash "$WS_DIR/scripts/auto-build.sh" "$@"
         ;;
+    --sos|sos|--report|report)
+        shift || true
+        python3 "$WS_DIR/scripts/xeno-reaper.py" sos "$@"
+        ;;
+    --tune|tune)
+        shift || true
+        python3 "$WS_DIR/scripts/xeno-reaper.py" tune "$@"
+        ;;
+    --insights|insights|--audit|audit)
+        python3 "$WS_DIR/scripts/xeno-reaper.py" insights
+        ;;
+    --crashes|crashes|--apport|apport)
+        python3 "$WS_DIR/scripts/xeno-reaper.py" crashes
+        ;;
+    --drivers|drivers|--hardware|hardware)
+        python3 "$WS_DIR/scripts/xeno-reaper.py" drivers
+        ;;
+    --packages|packages|--pkg|pkg)
+        shift || true
+        python3 "$WS_DIR/scripts/xeno-reaper.py" packages "$@"
+        ;;
+    --all|all)
+        python3 "$WS_DIR/scripts/xeno-reaper.py" all
+        ;;
+    --py|py|--py-menu|py-menu)
+        python3 "$WS_DIR/scripts/xeno-reaper.py"
+        ;;
     -h|--help|help)
         print_banner
         cat << 'USAGE_EOF'
@@ -2763,6 +2803,15 @@ Commands:
   chroot              Enter interactive rootfs chroot with safe bind mounts
   select-tier         Open Designer Edition & Release Target Matrix Selector
   build-iso           Invoke full Smart Lean ISO packaging pipeline (auto-build.sh)
+
+Enterprise Diagnostic & Tuning Suite (Python):
+  sos [out_dir]       Generate SOS Diagnostic Archive (sosreport equivalent)
+  tune [profile]      Apply tuning profile or view status (tuned equivalent)
+  insights            Run 16-point Enterprise Insights audit (insights-client)
+  crashes             Scan recent process/kernel crash telemetry (apport)
+  drivers             Probe PCI/USB buses and recommend drivers (ubuntu-drivers)
+  packages [--fix]    Inspect package manager state & auto-repair (reportbug)
+  all                 Run all 6 enterprise diagnostic tools sequentially
 USAGE_EOF
         exit 0
         ;;
