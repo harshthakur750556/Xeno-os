@@ -1,0 +1,17 @@
+         .cc,,,,.                  .,,,,,,..cc.
+        .cooo:'' 'c.                .c''''.oooc.
+       .oo:ooo.   'c.              .c'   .ooo:oo.
+      .ooo''ooo.   'c.            .c'   .ooo''ooo.
+     .ooo'  'ooo.   'c.          .c'   .ooo'  'ooo.
+    .ooo'    'ooo.   'c.        .c'   .ooo'    'ooo.
+   .ooo'      'ooo.   'c.      .c'   .ooo'      'ooo.
+  .ooo'        'ooo.   'c.    .c'   .ooo'        'ooo.
+ .ooo'          'oooc,,,.c.  .c'   .ooo'          'ooo
+ 'ooo.          .ooo''''.c'  'c.   'ooo.          .ooo
+  'ooo.        .ooo'   .c'    'c.   'ooo.        .ooo'
+   'ooo.      .ooo'   .c'      'c.   'ooo.      .ooo'
+    'ooo.    .ooo'   .c'        'c.   'ooo.    .ooo'
+     'ooo.  .ooo'   .c'          'c.   'ooo.  .ooo'
+      'ooo..ooo'   .c'            'c.   'ooo..ooo'
+       'ooo:oo'   .c'              'c.   'oo:ooo'
+        'oooc:,,,cc'                'cc,,,:cooo'

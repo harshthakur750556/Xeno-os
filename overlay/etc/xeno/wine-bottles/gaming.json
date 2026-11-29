@@ -1,0 +1,7 @@
+{
+  "name": "Gaming",
+  "description": "For DirectX 9 through 12 games",
+  "dxvk": true,
+  "vkd3d": true,
+  "components": ["vcruntime2015_2022", "directx9", "d3dcompiler_47"]
+}

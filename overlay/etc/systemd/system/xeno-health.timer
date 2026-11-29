@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Xeno OS Health and Diagnostic Monitor Periodically
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -2,6 +2,7 @@ name: Build Xeno OS Kernel
 
 on:
   push:
+    branches: [ main ]
     paths:
       - 'kernel/patches/**'
       - 'kernel/configs/**'
@@ -9,6 +10,11 @@ on:
       - 'kernel/validate-kernel-deb.sh'
       - '.github/workflows/build-kernel.yml'
   workflow_dispatch:
+    inputs:
+      xanmod_tag:
+        description: 'XanMod git tag to build (default: 6.12.10-xanmod1)'
+        required: false
+        default: '6.12.10-xanmod1'
   schedule:
     - cron: '0 2 1 * *'
 
@@ -18,7 +24,7 @@ permissions:
 jobs:
   compile_kernel:
     name: Compile Kernel Packages
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     outputs:
       run_number: ${{ github.run_number }}
@@ -26,20 +32,20 @@ jobs:
     steps:
       - name: Free Disk Space (Maximize Storage)
         run: |
-          echo "=== Disk Space Before Cleanup ==="
           df -h
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/share/swift
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/share/boost
-          sudo rm -rf /opt/hostedtoolcache/CodeQL
-          sudo rm -rf /opt/hostedtoolcache/node
-          sudo rm -rf /opt/hostedtoolcache/go
-          sudo rm -rf /opt/hostedtoolcache/Ruby
-          sudo rm -rf /opt/hostedtoolcache/Java*
+          sudo rm -rf /usr/local/lib/android \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/hostedtoolcache/node \
+            /opt/hostedtoolcache/go \
+            /opt/hostedtoolcache/Ruby \
+            /opt/hostedtoolcache/Java* \
+            /var/lib/docker || true
           sudo apt-get clean
-          echo "=== Disk Space After Cleanup ==="
           df -h
 
       - name: Checkout repository
@@ -47,33 +53,38 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt update
-          sudo apt install -y \
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
             build-essential gcc g++ make \
             libssl-dev libelf-dev libncurses-dev libdw-dev \
-            flex bison bc cpio rsync kmod \
-            dwarves pahole \
-            xz-utils zstd wget \
+            flex bison bc cpio rsync kmod git \
+            dwarves pahole xz-utils zstd wget \
             debhelper dpkg-dev
 
-      - name: Build Xeno OS kernel
+      - name: Build and validate Xeno OS kernel
+        env:
+          XANMOD_TAG: ${{ github.event.inputs.xanmod_tag || '6.12.10-xanmod1' }}
+          XENO_KERNEL_BUILD_DIR: ${{ runner.temp }}/kernel-build
         run: |
           chmod +x kernel/build-kernel.sh kernel/validate-kernel-deb.sh
           bash kernel/build-kernel.sh
+          bash kernel/validate-kernel-deb.sh kernel/output
+          rm -rf "${XENO_KERNEL_BUILD_DIR}"
+          (cd kernel/output && sha256sum *.deb > SHA256SUMS)
 
       - name: Upload kernel packages to artifact store
         uses: actions/upload-artifact@v4
         with:
           name: xeno-kernel-debs
-          path: kernel/output/*.deb
-          retention-days: 3
+          path: kernel/output/*
+          retention-days: 5
 
   publish_release:
     name: Publish GitHub Release
     needs: compile_kernel
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
 
     steps:
       - name: Checkout repository
@@ -95,22 +106,11 @@ jobs:
         with:
           tag_name: kernel-${{ needs.compile_kernel.outputs.run_number }}
           name: "Xeno OS Kernel Build ${{ needs.compile_kernel.outputs.run_number }}"
-          files: ./kernel-debs/*.deb
+          files: ./kernel-debs/*
           body: |
-            Xeno OS custom XanMod kernel with:
-            - Full CONFIG_WLAN + major in-tree Wi-Fi drivers
-            - Kali-oriented mac80211 / cfg80211 injection patches
-            - PREEMPT + 1000Hz + NTSYNC (Windows app smoothness)
-
-            Install:
-            ```
-            sudo dpkg -i linux-image-*.deb linux-headers-*.deb
-            sudo update-initramfs -u
-            ```
-
-            Validate before shipping:
-            ```
-            bash kernel/validate-kernel-deb.sh .
-            ```
+            Xeno OS custom XanMod kernel (`v10.0-beta`) with:
+            - Full `CONFIG_WLAN=y` + major in-tree Wi-Fi drivers
+            - Kali-oriented `mac80211` / `cfg80211` / `zd1211rw` / `rtl8187` injection patches
+            - `CONFIG_PREEMPT=y` + `CONFIG_HZ_1000=y` + `CONFIG_NTSYNC=y`
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

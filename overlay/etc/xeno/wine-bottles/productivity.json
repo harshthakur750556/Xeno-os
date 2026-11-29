@@ -1,0 +1,7 @@
+{
+  "name": "Windows Productivity",
+  "description": "For Microsoft Office, Adobe products",
+  "dxvk": false,
+  "vkd3d": false,
+  "components": ["vcruntime2015_2022", "dotnet48", "corefonts", "msxml6", "riched20"]
+}

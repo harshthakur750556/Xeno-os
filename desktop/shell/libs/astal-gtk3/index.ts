@@ -13,6 +13,19 @@ export const App: any = {
   }
 };
 
+export class GtkWidget {
+  public properties: any;
+  public children: GtkWidget[] = [];
+  
+  constructor(properties?: any) {
+    this.properties = properties || {};
+  }
+  
+  add(child: GtkWidget) {
+    this.children.push(child);
+  }
+}
+
 export const Astal: any = {
   WindowAnchor: {
     TOP: 1,
@@ -32,19 +45,6 @@ export const Astal: any = {
 };
 
 export const Gdk: any = {};
-
-export class GtkWidget {
-  public properties: any;
-  public children: GtkWidget[] = [];
-  
-  constructor(properties?: any) {
-    this.properties = properties || {};
-  }
-  
-  add(child: GtkWidget) {
-    this.children.push(child);
-  }
-}
 
 export const Gtk: any = {
   Align: {

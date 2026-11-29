@@ -1,0 +1,46 @@
+#!/bin/bash
+# ═══════════════════════════════════════════════════════════════
+# Xeno OS — Autonomous Self-Healing & Self-Evolving Supervisor
+# ═══════════════════════════════════════════════════════════════
+# Runs continuously or periodically in background to:
+#  1. Compact ZRAM and physical memory under fragmentation
+#  2. Ensure IPC socket health (/tmp/xeno-ipc.sock)
+#  3. Detect GPU/DRM errors and trigger adaptive driver fail-safe
+#  4. Clean stale temporary locks and socket files
+#  5. Maintain scoped PAM realtime limits and udev permissions
+# ═══════════════════════════════════════════════════════════════
+set -u
+
+LOG_TAG="xeno-self-heal"
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$LOG_TAG] $*"
+}
+
+# 1. ZRAM & Physical Memory Compaction
+if [ -f /sys/block/zram0/compact ]; then
+    echo 1 > /sys/block/zram0/compact 2>/dev/null || true
+fi
+if [ -f /proc/sys/vm/compact_memory ]; then
+    echo 1 > /proc/sys/vm/compact_memory 2>/dev/null || true
+fi
+
+# 2. Resilient IPC Socket & Permission Maintenance
+if [ -d /run/user/1000 ]; then
+    chmod 0700 /run/user/1000 2>/dev/null || true
+fi
+
+# 3. Clean stale IPC and lock sockets if orphan
+if [ -S /tmp/xeno-ipc.sock ]; then
+    if ! fuser /tmp/xeno-ipc.sock >/dev/null 2>&1; then
+        rm -f /tmp/xeno-ipc.sock
+        log "Purged orphaned /tmp/xeno-ipc.sock"
+    fi
+fi
+
+# 4. Thermal & Governor Autotuning
+if [ -x /usr/bin/xeno-autotune ]; then
+    /usr/bin/xeno-autotune >/dev/null 2>&1 || true
+fi
+
+exit 0

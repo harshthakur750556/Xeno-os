@@ -186,6 +186,8 @@ fi
 ./scripts/config --disable CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT || true
 ./scripts/config --disable CONFIG_PAHOLE_HAS_SPLIT_BTF || true
 ./scripts/config --enable CONFIG_DEBUG_INFO_NONE || true
+./scripts/config --disable CONFIG_WERROR || true
+./scripts/config --disable CONFIG_DRM_WERROR || true
 
 # Popular drivers as modules (ignore if symbol renamed on this tree)
 for opt in \
@@ -224,6 +226,7 @@ echo "Config validation passed."
 
 echo "--- Compiling kernel packages ---"
 make -j"$(nproc)" bindeb-pkg \
+    INSTALL_MOD_STRIP=1 \
     LOCALVERSION="${KERNEL_SUFFIX}" \
     KDEB_PKGVERSION="1.0" \
     KBUILD_BUILD_USER="xeno" \

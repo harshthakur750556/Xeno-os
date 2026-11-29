@@ -1,0 +1,11 @@
+#!/bin/bash
+set -uo pipefail
+ROOT_FREE_MB=$(df -m / 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
+if [ "$ROOT_FREE_MB" -lt 512 ]; then
+    logger -t xeno-health "[WARN] Low disk space: ${ROOT_FREE_MB} MB"
+fi
+if command -v dpkg >/dev/null 2>&1; then
+    BROKEN=$(dpkg -l 2>/dev/null | awk '$1 ~ /U|H|R|F/ {print $2}')
+    [ -n "$BROKEN" ] && logger -t xeno-health "[FAIL] Broken packages: $BROKEN"
+fi
+exit 0

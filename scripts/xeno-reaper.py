@@ -47,12 +47,21 @@ def render_bar(val, total, width=20, color=NORD_CYAN):
     empty = width - filled
     return f"{color}[ {'█' * filled}{'░' * empty} ] {pct:3d}%{C_RESET}"
 
-def run_cmd(cmd, timeout=10):
+def run_cmd(cmd, timeout=15):
     try:
         res = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, timeout=timeout)
         return res.decode("utf-8", errors="ignore").strip()
     except Exception:
         return ""
+
+
+def resolve_rootfs():
+    env_rootfs = os.environ.get("XENO_ROOTFS")
+    if env_rootfs and os.path.isdir(env_rootfs):
+        return os.path.abspath(env_rootfs)
+    if os.path.isdir("rootfs/etc") and os.path.isdir("rootfs/usr"):
+        return os.path.abspath("rootfs")
+    return "/"
 
 def is_root():
     return os.geteuid() == 0
@@ -88,7 +97,7 @@ class XenoSOSReporter:
         print(f"{C_BOLD}{NORD_CYAN}▶ [SOS REPORT] Generating Comprehensive System Diagnostic Archive...{C_RESET}")
 
         tasks = [
-            ("system_overview.txt", "uname -a && uptime && (lsb_release -a 2>/dev/null || cat /etc/os-release)"),
+            ("system_overview.txt", "uname -a && uptime && (lsb_release -a 2>/dev/null || cat /etc/os-release /usr/lib/os-release 2>/dev/null)"),
             ("cpu_dmi.txt", "lscpu 2>/dev/null || cat /proc/cpuinfo"),
             ("memory_zram.txt", "free -h && cat /proc/meminfo && (zramctl 2>/dev/null || true)"),
             ("pci_devices.txt", "lspci -knn 2>/dev/null || lspci 2>/dev/null || true"),
@@ -288,6 +297,13 @@ class XenoSystemTuner:
             except Exception:
                 pass
 
+        # 6. Disable Wi-Fi powersave in audit/gaming profiles for packet stability
+        if profile_name in ("audit", "gaming") and shutil.which("iw"):
+            ifaces = run_cmd("iw dev 2>/dev/null | awk '/Interface/ {print $2}'")
+            for iface in ifaces.splitlines():
+                if iface.strip():
+                    run_cmd(f"iw dev {iface.strip()} set power_save off 2>/dev/null")
+
         print(f"  {NORD_GREEN}✔ [SUCCESS]{C_RESET} Profile '{profile_name}' activated across all CPU cores & VM knobs.\n")
         return True
 
@@ -343,40 +359,49 @@ class XenoInsightsAuditor:
         print(f"  Failures:      {NORD_RED}{scores['FAIL']}{C_RESET}")
         print(f"{C_BOLD}═══════════════════════════════════════════════════════════════════════════════{C_RESET}\n")
 
+    def _rpath(self, rel):
+        rootfs = resolve_rootfs()
+        return rel if rootfs == "/" else os.path.join(rootfs, rel.lstrip("/"))
+
     def _check_kernel(self):
         kver = run_cmd("uname -r")
-        has_cache = len(glob.glob("kernel/cache/linux-image-*.deb")) > 0 or len(glob.glob("/boot/vmlinuz-*xanmod*")) > 0 or len(glob.glob("/boot/vmlinuz-*xeno*")) > 0
-        if "xanmod" in kver or "xeno" in kver:
+        rootfs = resolve_rootfs()
+        staged_boot = glob.glob(os.path.join(rootfs, "boot/vmlinuz-*xanmod*")) + glob.glob(os.path.join(rootfs, "boot/vmlinuz-*xeno*"))
+        has_cache = len(glob.glob("kernel/cache/linux-image-*.deb")) > 0 or len(staged_boot) > 0
+        if rootfs == "/" and ("xanmod" in kver or "xeno" in kver):
             return "PASS", f"Active kernel is custom XanMod ({kver})"
         elif has_cache:
-            return "PASS", f"Custom kernel package staged in cache (running: {kver})"
+            return "PASS", f"Custom XanMod kernel staged in cache/rootfs (host running: {kver})"
         return "WARN", f"Running generic kernel ({kver}); XanMod not yet staged"
 
     def _check_hz(self):
         kver = run_cmd("uname -r")
-        cfg_files = [f"/boot/config-{kver}", "kernel/configs/xeno.config.fragment"]
+        rootfs = resolve_rootfs()
+        cfg_files = glob.glob(os.path.join(rootfs, "boot/config-*xeno*")) + [f"/boot/config-{kver}", "kernel/configs/xeno.config.fragment"]
         for cf in cfg_files:
             if os.path.exists(cf):
                 with open(cf, "r", errors="ignore") as f:
                     content = f.read()
                     if "CONFIG_HZ_1000=y" in content or "CONFIG_HZ=1000" in content:
-                        return "PASS", "Kernel configured with CONFIG_HZ=1000 (1ms tick interval)"
+                        return "PASS", f"Kernel configured with CONFIG_HZ=1000 ({cf})"
         return "WARN", "Could not verify CONFIG_HZ_1000 in active or fragment configs"
 
     def _check_bore(self):
         kver = run_cmd("uname -r")
-        if "xanmod" in kver or os.path.exists("kernel/configs/xeno.config.fragment"):
+        rootfs = resolve_rootfs()
+        if glob.glob(os.path.join(rootfs, "boot/config-*xanmod*")) or "xanmod" in kver or os.path.exists("kernel/configs/xeno.config.fragment"):
             return "PASS", "XanMod BORE scheduler active/configured for low interactive burst jitter"
         return "WARN", "Standard CFS / EEVDF scheduler detected without BORE enhancements"
 
     def _check_ntsync(self):
-        if os.path.exists("/dev/ntsync"):
+        rootfs = resolve_rootfs()
+        if rootfs == "/" and os.path.exists("/dev/ntsync"):
             return "PASS", "/dev/ntsync character device present and accessible"
-        frag = "kernel/configs/xeno.config.fragment"
-        if os.path.exists(frag):
-            with open(frag, "r", errors="ignore") as f:
-                if "CONFIG_NTSYNC=y" in f.read():
-                    return "PASS", "CONFIG_NTSYNC=y compiled in kernel configuration fragment"
+        for cf in glob.glob(os.path.join(rootfs, "boot/config-*xeno*")) + ["kernel/configs/xeno.config.fragment"]:
+            if os.path.exists(cf):
+                with open(cf, "r", errors="ignore") as f:
+                    if "CONFIG_NTSYNC=y" in f.read():
+                        return "PASS", f"CONFIG_NTSYNC=y compiled/configured ({cf})"
         return "WARN", "NTSYNC kernel synchronization primitive not active in this session"
 
     def _check_wifi_injection(self):
@@ -386,43 +411,39 @@ class XenoInsightsAuditor:
         return "WARN", "Kernel wireless injection patches not verified"
 
     def _check_kali_pinning(self):
-        pin_file = "/etc/apt/preferences.d/kali-pinning"
-        if not os.path.exists(pin_file) and os.path.exists("rootfs/etc/apt/preferences.d/kali-pinning"):
-            pin_file = "rootfs/etc/apt/preferences.d/kali-pinning"
+        pin_file = self._rpath("/etc/apt/preferences.d/kali-pinning")
         if os.path.exists(pin_file):
             with open(pin_file, "r", errors="ignore") as f:
-                content = f.read()
-                if "Pin-Priority: 100" in content:
+                if "Pin-Priority: 100" in f.read():
                     return "PASS", f"Kali APT Pinning verified at Priority 100 ({pin_file})"
         return "FAIL", "Kali repository pinning missing or not set to Priority 100"
 
     def _check_pam_limits(self):
-        lim = "/etc/security/limits.d/99-hyprland.conf"
-        if not os.path.exists(lim) and os.path.exists("rootfs/etc/security/limits.d/99-hyprland.conf"):
-            lim = "rootfs/etc/security/limits.d/99-hyprland.conf"
+        lim = self._rpath("/etc/security/limits.d/99-hyprland.conf")
         if os.path.exists(lim):
             return "PASS", f"Scoped PAM realtime limits verified ({lim})"
         return "WARN", "Missing 99-hyprland.conf limits file"
 
     def _check_bwrap(self):
-        if shutil.which("bwrap") or os.path.exists("rootfs/usr/bin/bwrap"):
-            return "PASS", "Bubblewrap unprivileged sandbox engine installed (/usr/bin/bwrap)"
-        return "WARN", "Bubblewrap executable not found in PATH or rootfs"
+        bwrap_p = self._rpath("/usr/bin/bwrap")
+        if os.path.exists(bwrap_p) or shutil.which("bwrap"):
+            return "PASS", f"Bubblewrap unprivileged sandbox engine installed ({bwrap_p})"
+        return "WARN", "Bubblewrap executable not found in rootfs or PATH"
 
     def _check_tor_proxy(self):
-        if shutil.which("xeno-tor-proxy") or os.path.exists("rootfs/usr/bin/xeno-tor-proxy"):
-            return "PASS", "xeno-tor-proxy helper installed for transparent TCP/DNS redirection"
+        tor_p = self._rpath("/usr/bin/xeno-tor-proxy")
+        if os.path.exists(tor_p) or shutil.which("xeno-tor-proxy"):
+            return "PASS", f"xeno-tor-proxy helper installed ({tor_p})"
         return "WARN", "xeno-tor-proxy executable not found"
 
     def _check_zram(self):
-        if os.path.exists("/dev/zram0") or os.path.exists("rootfs/etc/systemd/zram-generator.conf.d/zram0.conf"):
-            return "PASS", "In-memory ZRAM swap device configured via systemd-zram-generator"
+        zram_cfg = self._rpath("/etc/systemd/zram-generator.conf.d/zram0.conf")
+        if (resolve_rootfs() == "/" and os.path.exists("/dev/zram0")) or os.path.exists(zram_cfg):
+            return "PASS", f"In-memory ZRAM swap configured ({zram_cfg})"
         return "WARN", "ZRAM generator configuration not detected"
 
     def _check_zram_algo(self):
-        cfg = "rootfs/etc/systemd/zram-generator.conf.d/zram0.conf"
-        if not os.path.exists(cfg) and os.path.exists("/etc/systemd/zram-generator.conf.d/zram0.conf"):
-            cfg = "/etc/systemd/zram-generator.conf.d/zram0.conf"
+        cfg = self._rpath("/etc/systemd/zram-generator.conf.d/zram0.conf")
         if os.path.exists(cfg):
             with open(cfg, "r", errors="ignore") as f:
                 if "zstd" in f.read():
@@ -430,45 +451,61 @@ class XenoInsightsAuditor:
         return "WARN", "ZRAM algorithm not explicitly set to zstd"
 
     def _check_max_map(self):
-        val = run_cmd("cat /proc/sys/vm/max_map_count 2>/dev/null")
-        if val and int(val) >= 1048576:
-            return "PASS", f"vm.max_map_count is {val} (optimal for Wine/Proton concurrency)"
-        return "WARN", f"vm.max_map_count is {val or 'unset'} (recommended: 1048576)"
+        rootfs = resolve_rootfs()
+        if rootfs == "/":
+            val = run_cmd("cat /proc/sys/vm/max_map_count 2>/dev/null")
+            if val and val.isdigit() and int(val) >= 1048576:
+                return "PASS", f"vm.max_map_count is {val} (optimal for Wine/Proton concurrency)"
+            return "WARN", f"vm.max_map_count is {val or 'unset'} (recommended: 1048576)"
+        sysctl_f = self._rpath("/etc/sysctl.d/10-map-count.conf")
+        if os.path.exists(sysctl_f) and "1048576" in open(sysctl_f, errors="ignore").read():
+            return "PASS", f"vm.max_map_count >= 1048576 configured ({sysctl_f})"
+        return "WARN", "10-map-count.conf missing or below 1048576"
 
     def _check_hyprland(self):
-        if shutil.which("Hyprland") or os.path.exists("rootfs/usr/bin/Hyprland"):
-            return "PASS", "Hyprland Wayland compositor binary verified"
-        return "WARN", "Hyprland binary not detected in host PATH"
+        hp = self._rpath("/usr/bin/Hyprland")
+        if os.path.exists(hp) or shutil.which("Hyprland"):
+            return "PASS", f"Hyprland Wayland compositor binary verified ({hp})"
+        return "WARN", "Hyprland binary not detected"
 
     def _check_vm_graphics(self):
-        launcher = "rootfs/usr/bin/xeno-start-hyprland"
-        if not os.path.exists(launcher) and os.path.exists("/usr/bin/xeno-start-hyprland"):
-            launcher = "/usr/bin/xeno-start-hyprland"
+        launcher = self._rpath("/usr/bin/xeno-start-hyprland")
         if os.path.exists(launcher):
             with open(launcher, "r", errors="ignore") as f:
                 content = f.read()
                 if "kms_swrast" in content and "llvmpipe" in content:
-                    return "PASS", "xeno-start-hyprland enforces automatic software KMS rendering in VMs"
+                    return "PASS", f"xeno-start-hyprland enforces VM software KMS fallback ({launcher})"
         return "WARN", "VM software KMS fallback logic not found in launcher"
 
     def _check_astal_shell(self):
-        shell_dir = "desktop/shell"
-        if os.path.exists(os.path.join(shell_dir, "app.ts")) and os.path.exists(os.path.join(shell_dir, "package.json")):
-            return "PASS", "100% Native TypeScript Astal v2 shell verified in desktop/shell/"
+        candidates = [
+            "desktop/shell",
+            self._rpath("/usr/lib/xeno/shell"),
+            self._rpath("/home/xeno/desktop/shell"),
+            os.path.expanduser("~/desktop/shell"),
+        ]
+        for shell_dir in candidates:
+            if os.path.exists(os.path.join(shell_dir, "app.ts")) and os.path.exists(os.path.join(shell_dir, "package.json")):
+                return "PASS", f"TypeScript shell entrypoint verified in {shell_dir}"
         return "FAIL", "Missing desktop shell source files"
 
     def _check_dpkg_clean(self):
-        dpkg_raw = run_cmd("dpkg -l 2>/dev/null")
+        rootfs = resolve_rootfs()
+        status_file = os.path.join(rootfs, "var/lib/dpkg/status") if rootfs != "/" else "/var/lib/dpkg/status"
         broken = []
-        for line in dpkg_raw.splitlines():
-            if line.startswith("Desired") or line.startswith("|") or line.startswith("+++"):
-                continue
-            parts = line.split()
-            if len(parts) >= 2 and any(c in parts[0] for c in ("U", "H", "R", "F")):
-                broken.append(parts[1])
+        if os.path.exists(status_file):
+            cur_pkg = ""
+            with open(status_file, "r", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("Package:"):
+                        cur_pkg = line.split(":", 1)[1].strip()
+                    elif line.startswith("Status:"):
+                        st = line.split(":", 1)[1].strip()
+                        if "half-installed" in st or "unpacked" in st or "half-configured" in st:
+                            broken.append(f"{cur_pkg} ({st})")
         if not broken:
-            return "PASS", "DPKG database clean with 0 broken or half-configured packages"
-        return "FAIL", f"Broken packages detected: {', '.join(broken)}"
+            return "PASS", f"DPKG database clean ({status_file})"
+        return "FAIL", f"Broken packages detected: {', '.join(broken[:10])}"
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -495,7 +532,10 @@ class XenoCrashMonitor:
             incidents.append(("Kernel Faults & Segfaults", segfaults))
 
         # 3. Check Hyprland crashes
-        hypr_crashes = glob.glob(os.path.expanduser("~/.cache/hyprland/hyprlandCrashReport*.txt"))
+        hypr_crashes = (
+            glob.glob(os.path.expanduser("~/.cache/hyprland/hyprlandCrashReport*.txt")) +
+            glob.glob(os.path.expanduser("~/.local/share/hyprland/hyprlandCrashReport*.txt"))
+        )
         if hypr_crashes:
             latest = sorted(hypr_crashes)[-1]
             incidents.append(("Hyprland Crash Report", f"Latest report found at: {latest}"))
@@ -639,9 +679,12 @@ class XenoPackageDoctor:
                 print(f"  {NORD_RED}[ERROR] Auto-repair requires root. Run with sudo.{C_RESET}\n")
                 return len(issues)
             print(f"  {C_BOLD}{NORD_MAGENTA}🔧 [SELF-HEALING] Executing Automated Package Repair...{C_RESET}")
-            run_cmd("dpkg --configure -a")
-            run_cmd("apt-get install -f -y")
-            print(f"  {NORD_GREEN}✔ Automated package remediation commands dispatched.{C_RESET}\n")
+            for cmd in (["dpkg", "--configure", "-a"], ["apt-get", "install", "-f", "-y"]):
+                res = subprocess.run(cmd, timeout=120)
+                if res.returncode != 0:
+                    print(f"  {NORD_RED}✖ Repair command failed ({' '.join(cmd)}, rc={res.returncode}){C_RESET}\n")
+                    return len(issues)
+            print(f"  {NORD_GREEN}✔ Automated package remediation completed cleanly.{C_RESET}\n")
 
         return len(issues)
 

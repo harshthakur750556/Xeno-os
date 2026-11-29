@@ -1,0 +1,4 @@
+# Prevent Kali packages from replacing Ubuntu base during apt upgrade.
+Package: *
+Pin: release o=Kali
+Pin-Priority: 100

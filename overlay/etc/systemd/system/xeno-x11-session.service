@@ -1,0 +1,15 @@
+[Unit]
+Description=Xeno OS X11 Session for VM testing
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+User=xeno
+PAMName=login
+Environment=HOME=/home/xeno
+ExecStart=/usr/bin/xeno-x11-session
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+NAME="Xeno OS"
+PRETTY_NAME="Xeno OS"
+VERSION="10.0-beta"
+VERSION_ID="10.0-beta"
+ID=xeno
+ID_LIKE="ubuntu debian"
+HOME_URL="https://github.com/harshthakur750556/Xeno-os"
+LOGO=xeno-logo

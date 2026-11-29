@@ -1,0 +1,14 @@
+[Unit]
+Description=Xeno OS First Boot Hardware Detection
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/xeno/.hw-detected
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/xeno/hardware-detect.sh
+ExecStartPost=/bin/bash -c 'mkdir -p /var/lib/xeno && touch /var/lib/xeno/.hw-detected'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

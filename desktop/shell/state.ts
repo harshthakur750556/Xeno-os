@@ -30,7 +30,7 @@ export const standardApps: Application[] = [
   { id: "writer", name: "LibreOffice Writer", exec: "libreoffice --writer", icon: "libreoffice-writer" },
   { id: "calc", name: "LibreOffice Calc", exec: "libreoffice --calc", icon: "libreoffice-calc" },
   { id: "wireshark", name: "Wireshark", exec: "wireshark", icon: "org.wireshark.Wireshark" },
-  { id: "wifi", name: "WiFi Monitor", exec: "xeno-wifi-monitor", icon: "network-wireless" },
+  { id: "wifi", name: "WiFi Monitor", exec: "kitty -e bash -c 'xeno-wifi-monitor list; echo; read -rp \"Press Enter...\"'", icon: "network-wireless" },
   { id: "btop", name: "Btop Monitor", exec: "kitty -e btop", icon: "utilities-system-monitor" },
   { id: "htop", name: "Htop Monitor", exec: "kitty -e htop", icon: "utilities-system-monitor" },
   { id: "mpv", name: "MPV Media Player", exec: "mpv --player-operation-mode=pseudo-gui", icon: "multimedia-video-player" },

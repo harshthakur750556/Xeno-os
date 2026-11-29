@@ -1,0 +1,9 @@
+#!/bin/bash
+export OLLAMA_MODELS="/var/cache/xeno-ai/models"
+export OLLAMA_HOST="127.0.0.1:11434"
+if command -v ollama >/dev/null; then
+    exec ollama serve
+else
+    echo "Ollama runtime not installed."
+    sleep 3600
+fi

@@ -1,0 +1,281 @@
+#!/bin/bash
+# ═══════════════════════════════════════════════════════════════════════════════
+#  XENO-SEC — Cybersecurity, Pentesting & Red-Team Operations Suite
+#  Brings Kali-grade wireless, web, network, forensics & OPSEC workflows to Xeno OS
+# ═══════════════════════════════════════════════════════════════════════════════
+set -uo pipefail
+
+C_RESET="\033[0m"
+C_BOLD="\033[1m"
+C_DIM="\033[2m"
+C_CYAN="\033[38;2;136;192;208m"
+C_BLUE="\033[38;2;129;161;193m"
+C_GREEN="\033[38;2;163;190;140m"
+C_YELLOW="\033[38;2;235;203;139m"
+C_RED="\033[38;2;191;97;106m"
+
+banner() {
+    echo -e "${C_CYAN}${C_BOLD}"
+    cat << 'EOF'
+ ░█──░█ ░█▀▀▀ ░█▄─░█ ░█▀▀█ ── ░█▀▀▀█ ░█▀▀▀ ░█▀▀█
+ ─░█░█─ ░█▀▀▀ ░█░█░█ ░█──█ ── ─▀▀▀▄▄ ░█▀▀▀ ░█───
+ ░█──░█ ░█▄▄▄ ░█──▀█ ░█▄▄█ ── ░█▄▄▄█ ░█▄▄▄ ░█▄▄█
+EOF
+    echo -e "${C_BLUE} ═══ XENO OS CYBERSECURITY & PENTESTING COMMAND CENTER ═══${C_RESET}\n"
+}
+
+need_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        echo -e "${C_RED}[ERROR] Root privileges required. Run with sudo.${C_RESET}" >&2
+        exit 1
+    fi
+}
+
+cmd_status() {
+    banner
+    echo -e "${C_BOLD}▶ Kernel & Wireless Injection Readiness${C_RESET}"
+    echo "  Kernel: $(uname -r)"
+    if [ -f "/boot/config-$(uname -r)" ]; then
+        grep -E '^CONFIG_(WLAN|CFG80211|MAC80211|PREEMPT|HZ_1000)=' "/boot/config-$(uname -r)" | sed 's/^/  /'
+    fi
+    echo -n "  Wireless Interfaces: "
+    if command -v iw >/dev/null 2>&1; then
+        iw dev 2>/dev/null | awk '/Interface/ {printf "%s ", $2} END {print ""}'
+    else
+        echo "iw missing"
+    fi
+    echo -n "  mac80211_hwsim Lab:  "
+    lsmod 2>/dev/null | grep -q '^mac80211_hwsim' && echo -e "${C_GREEN}Active${C_RESET}" || echo -e "${C_DIM}Inactive (run: sudo xeno-sec wifi-lab start)${C_RESET}"
+    echo -n "  Tor Transparent:     "
+    if command -v iptables >/dev/null 2>&1 && iptables -t nat -L XENO_TOR >/dev/null 2>&1; then
+        echo -e "${C_GREEN}Active${C_RESET}"
+    else
+        echo -e "${C_DIM}Inactive${C_RESET}"
+    fi
+    echo -n "  Wordlists Store:     "
+    [ -d /usr/share/wordlists ] && echo -e "${C_GREEN}/usr/share/wordlists ($(ls /usr/share/wordlists 2>/dev/null | wc -l) entries)${C_RESET}" || echo -e "${C_YELLOW}Not provisioned (run: sudo xeno-sec wordlists)${C_RESET}"
+
+    echo -e "\n${C_BOLD}▶ Pentest & Security Toolchain Matrix${C_RESET}"
+    local categories=(
+        "Recon & Net:nmap masscan arp-scan netdiscover tcpdump tshark socat"
+        "Wireless/RF:aircrack-ng aireplay-ng hcxdumptool hcxpcapngtool reaver wifite macchanger iw"
+        "Web Security:sqlmap gobuster ffuf nikto mitmproxy curl"
+        "Creds/Hash:john hashcat hydra"
+        "Exploit/AD:bettercap searchsploit"
+        "Forensics/RE:binwalk exiftool steghide radare2 gdb fls yara"
+        "OPSEC/Contain:tor proxychains4 bwrap podman distrobox"
+    )
+    for row in "${categories[@]}"; do
+        local label="${row%%:*}"
+        local tools="${row#*:}"
+        printf "  ${C_CYAN}%-15s${C_RESET}" "$label:"
+        for t in $tools; do
+            if command -v "$t" >/dev/null 2>&1; then
+                printf "${C_GREEN}%s${C_RESET} " "$t"
+            else
+                printf "${C_DIM}%s(missing)${C_RESET} " "$t"
+            fi
+        done
+        echo ""
+    done
+    printf "  ${C_CYAN}%-15s${C_RESET}${C_BLUE}responder netexec msfconsole${C_RESET} ${C_DIM}(run: xeno-sec kali-shell)${C_RESET}\n" "Kali Box:"
+    echo ""
+}
+
+cmd_wifi_lab() {
+    need_root
+    local sub="${1:-status}"
+    case "$sub" in
+        start)
+            modprobe mac80211_hwsim radios=2
+            echo -e "${C_GREEN}✔ Virtual Wi-Fi Lab active (2 simulated 802.11 radios via mac80211_hwsim).${C_RESET}"
+            iw dev
+            ;;
+        stop)
+            modprobe -r mac80211_hwsim 2>/dev/null || rmmod mac80211_hwsim 2>/dev/null || true
+            echo -e "${C_GREEN}✔ Virtual Wi-Fi Lab stopped.${C_RESET}"
+            ;;
+        status)
+            lsmod | grep -E 'mac80211_hwsim|88XXau|ath9k|mt76|rtw88' || echo "No simulated/audit Wi-Fi modules loaded."
+            iw dev 2>/dev/null || true
+            ;;
+        *)
+            echo "Usage: sudo xeno-sec wifi-lab {start|stop|status}"
+            exit 1
+            ;;
+    esac
+}
+
+cmd_opsec() {
+    need_root
+    local sub="${1:-status}"
+    local use_tor=0
+    [ "${2:-}" = "--tor" ] && use_tor=1
+
+    case "$sub" in
+        on)
+            echo -e "${C_CYAN}▶ Enabling OPSEC Privacy Posture...${C_RESET}"
+            if command -v macchanger >/dev/null 2>&1; then
+                for iface in $(ip -o link show | awk -F': ' '{print $2}' | grep -vE '^(lo|vir|docker|podman|veth)'); do
+                    ip link set "$iface" down 2>/dev/null || true
+                    macchanger -r "$iface" 2>/dev/null || true
+                    ip link set "$iface" up 2>/dev/null || true
+                done
+            fi
+            if command -v iw >/dev/null 2>&1; then
+                for w in $(iw dev 2>/dev/null | awk '/Interface/ {print $2}'); do
+                    iw dev "$w" set power_save off 2>/dev/null || true
+                done
+            fi
+            if [ "$use_tor" -eq 1 ] && [ -x /usr/bin/xeno-tor-proxy ]; then
+                /usr/bin/xeno-tor-proxy start
+            fi
+            echo -e "${C_GREEN}✔ OPSEC posture enabled.${C_RESET}"
+            ;;
+        off)
+            if [ -x /usr/bin/xeno-tor-proxy ]; then
+                /usr/bin/xeno-tor-proxy stop 2>/dev/null || true
+            fi
+            echo -e "${C_GREEN}✔ OPSEC Tor routing disabled (MAC resets on reboot or reconnect).${C_RESET}"
+            ;;
+        status)
+            ip -brief link show
+            [ -x /usr/bin/xeno-tor-proxy ] && /usr/bin/xeno-tor-proxy status
+            ;;
+        *)
+            echo "Usage: sudo xeno-sec opsec {on [--tor]|off|status}"
+            exit 1
+            ;;
+    esac
+}
+
+cmd_engage() {
+    local name="${1:-}"
+    if [ -z "$name" ]; then
+        echo "Usage: xeno-sec engage <engagement-name>" >&2
+        exit 1
+    fi
+    local safe_name
+    safe_name=$(printf '%s' "$name" | sed 's/[^a-zA-Z0-9._-]/_/g')
+    local base="$HOME/Engagements/${safe_name}_$(date +%Y%m%d)"
+    mkdir -p "$base"/{01-recon,02-scanning,03-web,04-wireless,05-exploitation,06-loot,07-notes}
+    cat > "$base/SCOPE.md" << EOF
+# Engagement: $name
+- **Created**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+- **Authorized Scope**: _(Fill in in-scope CIDRs/domains before scanning)_
+- **Out of Scope**: _(Fill in exclusions)_
+- **Rules of Engagement**: _(Time windows, destructive checks allowed/forbidden)_
+EOF
+    cat > "$base/07-notes/notes.md" << EOF
+# Findings & Activity Log — $name
+## Timeline
+- $(date '+%Y-%m-%d %H:%M'): Workspace initialized.
+EOF
+    echo -e "${C_GREEN}✔ Engagement workspace created at:${C_RESET} $base"
+}
+
+cmd_wordlists() {
+    need_root
+    mkdir -p /usr/share/wordlists
+    # Install exploitdb cleanly without triggering kali-rolling base-files/kali-defaults upgrades
+    apt-get update -qq
+    apt-get install -y --no-upgrade --no-install-recommends libxml2-utils exploitdb 2>/dev/null || true
+    # Safely extract Kali wordlists package without pulling kali-defaults over Ubuntu 24.04
+    local tmpd
+    tmpd=$(mktemp -d)
+    if (cd "$tmpd" && apt-get download wordlists >/dev/null 2>&1); then
+        dpkg-deb -x "$tmpd"/wordlists_*.deb "$tmpd/ext"
+        if [ -d "$tmpd/ext/usr/share/wordlists" ]; then
+            cp -an "$tmpd/ext/usr/share/wordlists/." /usr/share/wordlists/ 2>/dev/null || \
+                cp -r "$tmpd/ext/usr/share/wordlists/." /usr/share/wordlists/
+        fi
+    fi
+    rm -rf "$tmpd"
+    if [ -f /usr/share/wordlists/rockyou.txt.gz ] && [ ! -f /usr/share/wordlists/rockyou.txt ]; then
+        gzip -dk /usr/share/wordlists/rockyou.txt.gz
+    fi
+    echo -e "${C_GREEN}✔ Wordlists ready in /usr/share/wordlists${C_RESET}"
+    ls -lh /usr/share/wordlists/
+}
+
+cmd_kali_shell() {
+    if ! command -v distrobox >/dev/null 2>&1 || ! command -v podman >/dev/null 2>&1; then
+        echo -e "${C_YELLOW}Installing Distrobox + Podman for isolated Kali Rolling container...${C_RESET}"
+        sudo xeno-install distrobox
+    fi
+    if ! distrobox list --no-color 2>/dev/null | grep -qE '^\s*[^|]+\|\s*kali\b'; then
+        distrobox create --name kali --image docker.io/kalilinux/kali-rolling:latest --yes
+    fi
+    exec distrobox enter kali
+}
+
+cmd_menu() {
+    local use_wofi=0
+    [ "${1:-}" = "--wofi" ] && use_wofi=1
+    local options=(
+        "1. Toolchain & Readiness Audit (xeno-sec status)"
+        "2. Start Virtual Wi-Fi Injection Lab (mac80211_hwsim)"
+        "3. Enable OPSEC MAC Randomization + Tor"
+        "4. Disable OPSEC Tor Routing"
+        "5. Create New Engagement Workspace"
+        "6. Install Wireless Auditing Suite (audit-wifi)"
+        "7. Install Web Security Suite (audit-web)"
+        "8. Install Forensics & RE Suite (forensics)"
+        "9. Install Full Kali Metapackages (pentest)"
+        "10. Enter Isolated Kali Rolling Container (Distrobox)"
+    )
+
+    local choice=""
+    if [ "$use_wofi" -eq 1 ] && command -v wofi >/dev/null 2>&1; then
+        choice=$(printf '%s\n' "${options[@]}" | wofi --dmenu --prompt "Xeno Cyber-Sec Toolkit")
+    else
+        banner
+        printf '%s\n' "${options[@]}"
+        echo ""
+        read -rp "Select [1-10]: " num
+        choice="${options[$((num-1))]:-}"
+    fi
+
+    case "$choice" in
+        1.*) cmd_status ;;
+        2.*) sudo /usr/bin/xeno-sec wifi-lab start ;;
+        3.*) sudo /usr/bin/xeno-sec opsec on --tor ;;
+        4.*) sudo /usr/bin/xeno-sec opsec off ;;
+        5.*) read -rp "Engagement name: " ename; cmd_engage "$ename" ;;
+        6.*) sudo /usr/bin/xeno-install audit-wifi ;;
+        7.*) sudo /usr/bin/xeno-install audit-web ;;
+        8.*) sudo /usr/bin/xeno-install forensics ;;
+        9.*) sudo /usr/bin/xeno-install pentest ;;
+        10.*) cmd_kali_shell ;;
+        *) exit 0 ;;
+    esac
+}
+
+case "${1:-status}" in
+    status) cmd_status ;;
+    wifi-lab) shift; cmd_wifi_lab "$@" ;;
+    opsec) shift; cmd_opsec "$@" ;;
+    engage) shift; cmd_engage "$@" ;;
+    wordlists) cmd_wordlists ;;
+    kali-shell|kali) cmd_kali_shell ;;
+    menu) shift; cmd_menu "$@" ;;
+    -h|--help|help)
+        banner
+        cat << 'EOF'
+Usage: xeno-sec <command> [args]
+
+Commands:
+  status                    Audit kernel injection, RF radios, Tor, wordlists & tools
+  menu [--wofi]             Interactive cybersecurity & pentesting launcher
+  wifi-lab {start|stop}     Spin up virtual 802.11 radios (mac80211_hwsim) for lab tests
+  opsec {on [--tor]|off}    Randomize MACs, disable Wi-Fi powersave, optional Tor NAT
+  engage <name>             Create structured engagement folder in ~/Engagements/
+  wordlists                 Provision & extract /usr/share/wordlists (rockyou/seclists)
+  kali-shell                Enter isolated Kali Rolling container (Distrobox + Podman)
+EOF
+        ;;
+    *)
+        echo "Unknown command: $1 (try: xeno-sec --help)" >&2
+        exit 1
+        ;;
+esac

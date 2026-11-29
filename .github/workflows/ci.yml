@@ -1,0 +1,42 @@
+name: Xeno OS CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Shell syntax checks
+        run: |
+          for f in xorriso-wrapper.sh drivers/*.sh kernel/*.sh scripts/*.sh; do
+            bash -n "$f"
+          done
+
+      - name: Python syntax checks
+        run: |
+          python3 -m py_compile scripts/*.py desktop/*.py desktop/shell/trigger.py tests/*.py
+
+      - name: TypeScript shell check
+        run: |
+          cd desktop/shell
+          bun install --frozen-lockfile || bun install
+          bunx tsc --noEmit
+
+      - name: Run Xeno test suite
+        run: |
+          python3 tests/run_tests.py

@@ -1,0 +1,101 @@
+#!/bin/bash
+# Xeno OS Unified Kernel Image (UKI) & Measured Boot Generator
+set -euo pipefail
+
+C_RESET="\033[0m"
+C_BOLD="\033[1m"
+C_CYAN="\033[38;2;136;192;208m"
+C_GREEN="\033[38;2;163;190;140m"
+C_RED="\033[38;2;191;97;106m"
+C_DIM="\033[2m"
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo -e "${C_RED}Error: xeno-build-uki must be run as root.${C_RESET}" >&2
+    exit 1
+fi
+
+OUTPUT="/boot/EFI/Linux/xeno-os.efi"
+CUSTOM_CMDLINE=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --cmdline)
+            CUSTOM_CMDLINE="${2:-}"
+            shift 2
+            ;;
+        -h|--help)
+            echo "Usage: sudo xeno-build-uki [output.efi] [--cmdline \"...\"]"
+            exit 0
+            ;;
+        *)
+            OUTPUT="$1"
+            shift
+            ;;
+    esac
+done
+
+mkdir -p "$(dirname "$OUTPUT")"
+echo -e "${C_BOLD}${C_CYAN}▶ [UKI] Assembling Unified Kernel Image (EFI PE32+)...${C_RESET}"
+
+STUB="/usr/lib/systemd/boot/efi/linuxx64.efi.stub"
+if [ ! -f "$STUB" ]; then
+    echo -e "${C_RED}Error: systemd-boot EFI stub missing ($STUB). Install systemd-boot-efi.${C_RESET}" >&2
+    exit 1
+fi
+
+KVER=$(uname -r)
+if [ ! -f "/boot/vmlinuz-$KVER" ] || [ ! -f "/boot/initrd.img-$KVER" ]; then
+    KVER=$(ls -t /boot/vmlinuz-* 2>/dev/null | grep -vE '\.old$|\.dpkg-new$' | head -n1 | sed 's#/boot/vmlinuz-##' || true)
+fi
+
+VMLINUZ="/boot/vmlinuz-$KVER"
+INITRD="/boot/initrd.img-$KVER"
+if [ ! -f "$VMLINUZ" ] || [ ! -f "$INITRD" ]; then
+    echo -e "${C_RED}Error: Missing kernel ($VMLINUZ) or initrd ($INITRD).${C_RESET}" >&2
+    exit 1
+fi
+
+OSREL="/etc/os-release"
+if [ ! -s "$OSREL" ]; then
+    OSREL="/usr/lib/os-release"
+fi
+if [ ! -s "$OSREL" ]; then
+    echo -e "${C_RED}Error: os-release file is missing or empty.${C_RESET}" >&2
+    exit 1
+fi
+
+if [ -n "$CUSTOM_CMDLINE" ]; then
+    CMDLINE="$CUSTOM_CMDLINE"
+elif [ -s /etc/kernel/cmdline ]; then
+    CMDLINE=$(cat /etc/kernel/cmdline)
+elif [ -r /proc/cmdline ]; then
+    CMDLINE=$(sed 's/BOOT_IMAGE=[^ ]* *//g' /proc/cmdline)
+else
+    CMDLINE="root=LABEL=xenoroot rw quiet splash"
+fi
+
+TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
+printf '%s\n' "$CMDLINE" > "$TMPDIR/cmdline.txt"
+
+objcopy \
+    --add-section .osrel="$OSREL" --change-section-vma .osrel=0x20000 \
+    --add-section .cmdline="$TMPDIR/cmdline.txt" --change-section-vma .cmdline=0x30000 \
+    --add-section .linux="$VMLINUZ" --change-section-vma .linux=0x2000000 \
+    --add-section .initrd="$INITRD" --change-section-vma .initrd=0x3000000 \
+    "$STUB" "$TMPDIR/xeno-os.efi"
+
+# Optional Secure Boot signing
+MOK_KEY="/etc/xeno/keys/xeno-mok.key"
+MOK_CRT="/etc/xeno/keys/xeno-mok.crt"
+if [ -f "$MOK_KEY" ] && [ -f "$MOK_CRT" ] && command -v sbsign >/dev/null 2>&1; then
+    echo -e "  ${C_GREEN}✔${C_RESET} Signing UKI with Secure Boot MOK key..."
+    sbsign --key "$MOK_KEY" --cert "$MOK_CRT" --output "$OUTPUT" "$TMPDIR/xeno-os.efi"
+else
+    cp "$TMPDIR/xeno-os.efi" "$OUTPUT"
+fi
+
+chmod 755 "$OUTPUT"
+SIZE=$(du -h "$OUTPUT" | cut -f1)
+SHA=$(sha256sum "$OUTPUT" | awk '{print $1}')
+echo -e "  ${C_GREEN}✔ [SUCCESS]${C_RESET} UKI generated at: ${C_BOLD}$OUTPUT${C_RESET} ($SIZE)"
+echo -e "  ${C_DIM}Kernel: $KVER | SHA256: $SHA${C_RESET}\n"

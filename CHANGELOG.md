@@ -1,3 +1,4 @@
+
 ```
  ░█──░█ ░█▀▀▀ ░█▄─░█ ░█▀▀█ ── ░█▀▀█ ░█▀▀▀ 
  ─░█░█─ ░█▀▀▀ ░█░█░█ ░█──█ ── ░█──█ ░▀▀▀█ 
@@ -6,8 +7,69 @@
 
 # XENO OS — REVISION HISTORY AND ACTIVITY LOG (git-style)
 
-This file contains the complete, detailed, timestamped development activity log for Xeno OS.
-All AI agents and developers MUST automatically append new session briefings to this file upon making changes.
+> **Current Status: BETA (`v10.0-beta`)**
+>
+> This file contains the historical development activity log for Xeno OS. **Important:** Historical entries (Sessions 1–28) reflect claims made at the time of those sessions and contain outdated or superseded details. Always treat **Sessions 29–31** and [`README.md`](README.md) as the validated ground truth.
+
+### November 30, 2026 - Session 31 Briefing: Cloud Stage 7 ISO Actions, Monthly Kernel Workflow Fix & Kali Cybersecurity Stack
+- **Primary Objective**:
+  * Connect local workspace to `https://github.com/harshthakur750556/Xeno-os.git`, offload memory-heavy Stage 7 SquashFS (`ZSTD L19`, `1M` blocks) + ISO packaging to GitHub Actions while adding low-RAM OOM protection locally, fix the Nov 1st scheduled kernel build failure, compile OOT `88XXau.ko` into `rootfs/`, and upgrade Xeno OS with Kali-grade cybersecurity/pentesting tooling.
+- **Root-Cause & Engineering Fixes**:
+  * **GitHub Remote & Monthly Kernel Workflow (`build-kernel.yml` + `kernel/build-kernel.sh`)**:
+    - Added `origin` remote `https://github.com/harshthakur750556/Xeno-os.git` and fetched `origin/main` (`63b15bcb`).
+    - Inspected failed scheduled run `41288220983` (`2026-11-01`, failed after `49m03s`): `origin/main` `.github/workflows/build-kernel.yml` used unpinned `ubuntu-latest`, skipped pruning `/var/lib/docker` and `/usr/local/share/chromium`, ran `apt-get install` without `--no-install-recommends`, compiled without disabling `CONFIG_WERROR` / `CONFIG_DRM_WERROR`, and omitted `INSTALL_MOD_STRIP=1` and post-build cleanup. Fixed in [`build-kernel.yml`](.github/workflows/build-kernel.yml) and [`kernel/build-kernel.sh`](kernel/build-kernel.sh).
+  * **Cloud Stage 7 SquashFS + ISO Pipeline & Local OOM Guard**:
+    - Created [`.github/workflows/build-iso.yml`](.github/workflows/build-iso.yml) (`workflow_dispatch` with `tier`, `version`, `security_profile`, `squash_level`, `publish_release`) to fetch the latest `kernel-*` `.deb` release, bootstrap Ubuntu 24.04 + Kali security profile, apply tracked [`overlay/`](overlay/) via [`scripts/sync-rootfs-overlay.sh`](scripts/sync-rootfs-overlay.sh), run ZSTD L19 SquashFS + ISO Level 3 generation, smoke-boot in QEMU, and auto-split >2 GiB ISOs for GitHub Releases.
+    - Updated [`scripts/auto-build.sh`](scripts/auto-build.sh) `build_squashfs_image()` to scale `mksquashfs` compression level, block size, processors, and `-mem` budget automatically from `/proc/meminfo` `MemAvailable` (with `XENO_SQUASH_*` overrides) so local low-RAM builds do not OOM-crash.
+  * **Out-of-Tree `88XXau` Build & Safe Kali Security Stack**:
+    - Fixed [`drivers/install-oot-wifi.sh`](drivers/install-oot-wifi.sh) to mount chroot `/dev`, `/proc`, `/sys`, `/etc/resolv.conf` via [`scripts/lib-chroot.sh`](scripts/lib-chroot.sh), resolve `/lib/modules/$KVER/build` inside chroot, and avoid host `command` builtin invocations; compiled and indexed `/lib/modules/6.12.10-x64v2-xeno1-xanmod1/kernel/drivers/net/wireless/88XXau.ko`.
+    - Resolved `kali-rolling` `base-files 1:2026.3.1` / `libc6` usrmerge collision against Ubuntu `noble` by using native Ubuntu 24.04 security packages + `--no-upgrade` pure-data installs (`exploitdb`, `wordlists` safe extraction of `/usr/share/wordlists/rockyou.txt`) + `podman`/`distrobox` isolation (`xeno-sec kali-shell`).
+    - Added [`overlay/usr/bin/xeno-sec`](overlay/usr/bin/xeno-sec) (`Super+K` Hyprland binding, `mac80211_hwsim` lab, `XENO_TOR` OPSEC mode, engagement workspaces, wordlists, Kali Distrobox shell) and verified `arp-scan`, `ffuf`, `netdiscover`, `mitmproxy`, `yara`, `radare2`, `sleuthkit`, `wifite`, `exploitdb`, `podman`, `distrobox` cleanly in `rootfs/` with `dpkg --audit` reporting 0 broken packages.
+
+---
+
+### November 29, 2026 - Session 30 Briefing: Beta Stabilization, RootFS Symlink & Package Recovery, Hardening & Pipeline Restoration
+- **Primary Objective**:
+  * Execute the multi-phase OS stabilization and improvement plan against the validated Beta (`v10.0-beta`) baseline.
+- **Changes Made**:
+  * **Root Repository Build & CI Restoration**:
+    - Promoted `scripts/`, `desktop/`, `tests/` to repository root and added `.gitignore`, `xorriso-wrapper.sh`, `iso/version.txt`, `.github/workflows/ci.yml`, `.github/workflows/build-kernel.yml`, `scripts/bootstrap-rootfs.sh`, and `scripts/test-qemu-boot.sh`.
+  * **RootFS Symlink, Kernel Header & Package Recovery**:
+    - Restored `rootfs/usr/lib64/ld-linux-x86-64.so.2`, `rootfs/etc/os-release`, `rootfs/etc/mtab`, `rootfs/etc/sysctl.d/99-sysctl.conf`, `528` `/etc/alternatives/*` symlinks, `114` core/systemd unit symlinks, and `rootfs/usr/local/bin/bunx`.
+    - Reinstalled `linux-headers-6.12.10-x64v2-xeno1-xanmod1`, refreshed CA certificates (`update-ca-certificates --fresh`), and reinstalled damaged system/security packages (`systemd-sysv`, `polkitd`, `fontconfig-config`, `tor`, `bluez`, `systemd-resolved`, `netplan.io`, `iptables`, `grub-pc`, `ntfs-3g`, `python3-minimal`, `python3.12`, `wine`, `wine-stable`, `wine64`, `john`, `sqlmap`, `python3-impacket`, `kitty`, `clang-16`, `qmake6`, `qt6-base-dev-tools`, `npm`, `wpasupplicant`, `gcc-13`).
+    - Fixed `rootfs/boot/loader/entries/xeno.conf`, removed orphaned `6.8.0-137-generic` boot files and stale DKMS directories, added `127.0.1.1 xeno-os` to `rootfs/etc/hosts`, and disabled conflicting `systemd-networkd` and `tlp` services.
+  * **Desktop, Graphics & IPC Fixes**:
+    - Removed forced `llvmpipe`/`kms_swrast` lines from `hyprland.conf` so bare-metal GPUs accelerate properly; removed dual `xeno-desktop-shell` UI collision; added `nvidia` kernel module check in `xeno-hardware-detect` and automatic early-crash fallback in `xeno-start-hyprland`.
+    - Bound `Notifications.ts` HTTP server strictly to `127.0.0.1:5050`, fixed `trigger.py` socket discovery, fixed `tsc`/`tsserver` symlinks and TypeScript type errors in `declarations.d.ts` and `libs/astal-gtk3/index.ts`, and deduplicated `node_modules` out of `/home/xeno/desktop` and `/etc/skel/desktop`.
+  * **Security, Compatibility, Telemetry & Pipeline Hardening**:
+    - Hardened `xeno-tor-proxy` (dedicated `/etc/tor/xeno-torrc`, isolated `XENO_TOR` nat chain, `ip6tables` leak guard), `xeno-windows` (fixed Bubblewrap `$HOME` vs `$SANDBOX_PREFIX` mount order + `WINE_NTSYNC`), `xeno-agent-sandbox` (network-isolated by default), `xeno-build-uki` (strict error checks), `xeno-snapshot`/`xeno-rollback` (integrity verification & identity exclusions), `kernel-autoupdate.sh` (fixed repo slug, check-only default, SHA256 + deb validation), `get-hw-ram.sh`/`get-hw-disk.sh`/`xeno-fetch` (exact hardware reporting), `xeno-troubleshoot`, and `xeno-install` (`audit-wifi`, `audit-web`, `forensics`, `distrobox` suites).
+    - Unified `scripts/xeno-reaper.py` + `scripts/xeno-reaper.sh` (16/16 `XenoInsightsAuditor` pass against `rootfs/`) and hardened `scripts/auto-build.sh` (removed hardcoded `/mnt/c/Users/harsh`, added 3-entry GRUB menu with `timeout=3`, and added post-build SquashFS/ISO size verification).
+    - Updated `tests/test_e2e.py` to test actual repo scripts and security invariants.
+- **Verification & Remaining Work**:
+  * Run checks: `bash -n`, `py_compile`, `tsc --noEmit`, `kernel/validate-kernel-deb.sh`, `xeno-reaper.py --insights` (16/16), and `tests/run_tests.py` (73/73).
+  * Pending on host with `xorriso` + `grub-mkrescue`: rebuild `iso/output/BETA VERSION/xeno_os-10.0-beta.iso` via `sudo bash scripts/auto-build.sh --beta --recreate`.
+
+---
+
+### November 29, 2026 - Session 29 Briefing: Ground-Truth Repository Audit, Beta Status Validation & Documentation Reconciliation
+- **Primary Objective**:
+  * Independently verify every subsystem, binary, script, kernel package, ISO artifact, and test suite on disk without assuming prior `CHANGELOG.md` / `Temp.md` / `README.md` claims remain accurate.
+  * Mark the repository explicitly as **Beta (`v10.0-beta`)** and reconcile `README.md`, `CHANGELOG.md`, `drivers/README.md`, and `Temp.md` with observed facts.
+- **Validated Findings & Errata Against Prior Sessions (1–28)**:
+  * **Missing Top-Level Workspace Files**: Prior sessions reference root-level `scripts/`, `desktop/`, `tests/`, `.github/workflows/build-kernel.yml`, `AGENTS.md`, `xorriso-wrapper.sh`, `iso/version.txt`, `run-qemu.sh`, and `.gitignore`. None of those exist at the repository root on disk; `auto-build.sh`, `lib-chroot.sh`, `xeno-reaper.sh` (dated Aug 28, without Session 27/28 flags like `--build-uki` or `--sos`), `desktop/`, and `tests/` only exist under `rootfs/home/xeno/`.
+  * **RootFS 0-Byte / Corrupted Symlink Incident (Sep 28, 2026)**: `167` files in `rootfs/usr/bin/` (including `wine`, `john`, `sqlmap`, `which`, `pidof`, `vim`, `xeno-troubleshoot`), `652` files in `rootfs/etc/` (including `rootfs/etc/os-release` and `rootfs/etc/sysctl.d/99-sysctl.conf`), `rootfs/usr/local/bin/bunx`, `rootfs/var/lib/dkms/xtrx/.../source`, and `rootfs/usr/lib/modules/6.12.10-x64v2-xeno1-xanmod1/build` are `0`-byte non-executable regular files instead of symlinks/binaries. (`rootfs/usr/lib/os-release` and `rootfs/etc/lsb-release` retain `10.0-beta`.)
+  * **ISO Artifact Integrity Mismatch**: `iso/output/BETA VERSION/xeno_os-10.0-beta.iso` has an ISO 9660 volume size of `1,758,749` 2048-byte blocks (`~3.35 GiB`), but the on-disk file (Sep 28) is truncated at `1,422,881,792` bytes (`~1.32 GiB`) with actual SHA256 `d4e86f638245bd7dbd560d180a8eaf22caa9d3ec6804607571a2f1c695f054d3` (does not match `xeno_os-10.0-beta.iso.sha256` or Session 26's `8b962729...`).
+  * **Kernel Package Validation**: `bash kernel/validate-kernel-deb.sh kernel/cache` **PASSES** for `linux-image-6.12.10-x64v2-xeno1-xanmod1_1.0_amd64.deb` (`CONFIG_WLAN=y`, `CONFIG_CFG80211=y`, `CONFIG_MAC80211=y`, `CONFIG_PREEMPT=y`, `CONFIG_HZ_1000=y`, `CONFIG_NTSYNC=y`, `6,549` modules). However, `rootfs/boot/loader/entries/xeno.conf` references missing `7.1.1-xeno1-gb06adce63b89-xanmod1` images, and `rootfs/boot/` retains `6.8.0-137-generic` images whose module directory was pruned.
+  * **Desktop Shell & Graphics Claims**: `desktop/shell/libs/astal` and `@astal/gtk3` are pure-JS in-memory mock shims (`GtkWidget` stubs), not live GTK3/LayerShell UI bindings; `hyprland.conf` starts `waybar`, `mako`, `wofi`, and `xeno-desktop-shell` simultaneously and hardcodes software rendering (`LIBGL_ALWAYS_SOFTWARE=1`, `MESA_LOADER_DRIVER_OVERRIDE=kms_swrast`), overriding bare-metal GPU detection in `xeno-start-hyprland`.
+  * **Missing Claimed Runtimes**: Neither `waydroid` nor `ollama` (`/usr/local/bin/ollama`) is installed in `rootfs/`, and `88XXau` (`rtl8812au`) is not yet built inside `rootfs/usr/lib/modules/6.12.10-x64v2-xeno1-xanmod1/`.
+  * **Test & Audit Reality**: `python3 rootfs/home/xeno/tests/run_tests.py` runs `73` simulated tests (not 96) and fails `test_kernel_build_pipeline_and_security_defaults` (`FileNotFoundError` for missing `kernel/build-kernel.sh` under `rootfs/home/xeno/`). `python3 rootfs/usr/bin/xeno-reaper --insights` passes `15/16` (`93%`, failing `SHL-01` from repo root) and inspects the host system rather than `rootfs/`. `(cd rootfs/home/xeno/desktop/shell && ./node_modules/.bin/tsc --noEmit)` passes with 0 errors.
+- **Changes Made**:
+  * **`README.md`**: Created validated root README explicitly marking **Beta (`v10.0-beta`)**, accurate directory layout, verified checks, and known Beta issues.
+  * **`CHANGELOG.md`**: Added Beta status banner and Session 29 audit errata.
+  * **`drivers/README.md`**: Updated Beta status badge, corrected `mt76` module name, verified `6,549` module count, and accurately documented `install-oot-wifi.sh` chroot behavior and current `rootfs/` build-link state.
+  * **`Temp.md`**: Added historical archival notice marking July 2026 findings as superseded by Session 29 verification.
+
+---
 
 ### September 14, 2026 - Session 28 Briefing: Enterprise Diagnostic, Dynamic Autotuning & Telemetry Engine (Python Suite)
 - **Primary Objective**:

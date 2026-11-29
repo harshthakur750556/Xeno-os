@@ -1,0 +1,174 @@
+name: Build Xeno OS ISO (Cloud SquashFS ZSTD L19)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: 'Release Tier (BETA, ALPHA, OMEGA)'
+        required: true
+        default: 'BETA'
+        type: choice
+        options:
+          - BETA
+          - ALPHA
+          - OMEGA
+      version:
+        description: 'Target version string (e.g. 10.0-beta)'
+        required: true
+        default: '10.0-beta'
+      security_profile:
+        description: 'Cybersecurity Tool Profile'
+        required: true
+        default: 'kali-standard'
+        type: choice
+        options:
+          - minimal
+          - kali-standard
+          - kali-full
+      squash_level:
+        description: 'ZSTD compression level (1-19)'
+        required: true
+        default: '19'
+      publish_release:
+        description: 'Publish ISO to GitHub Releases'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build_iso:
+    name: Build & Verify Xeno OS ISO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Free Disk Space on Runner
+        run: |
+          df -h
+          sudo rm -rf /usr/local/lib/android \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/hostedtoolcache/node \
+            /opt/hostedtoolcache/go \
+            /opt/hostedtoolcache/Ruby \
+            /opt/hostedtoolcache/Java* \
+            /var/lib/docker || true
+          sudo apt-get clean
+          df -h
+
+      - name: Checkout Xeno OS repository
+        uses: actions/checkout@v4
+
+      - name: Install ISO, RootFS & QEMU Verification Tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin \
+            mtools dosfstools rsync jq curl wget ca-certificates gnupg \
+            genisoimage qemu-system-x86 ovmf
+
+      - name: Setup Bun runtime
+        uses: oven-sh/setup-bun@v2
+
+      - name: Fetch and Validate Latest Xeno Kernel Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p kernel/cache cache/downloads/kernel
+          KERNEL_TAG=$(gh release list -R "${{ github.repository }}" --limit 30 --json tagName -q '.[] | select(.tagName | startswith("kernel-")) | .tagName' | head -n 1 || true)
+          if [ -n "$KERNEL_TAG" ]; then
+            gh release download "$KERNEL_TAG" -R "${{ github.repository }}" --pattern "*.deb" -D kernel/cache --clobber
+            gh release view "$KERNEL_TAG" -R "${{ github.repository }}" --json tagName,publishedAt > kernel/cache/latest_release.json
+          else
+            gh release download -R "${{ github.repository }}" --pattern "*.deb" -D kernel/cache --clobber
+            gh release view -R "${{ github.repository }}" --json tagName,publishedAt > kernel/cache/latest_release.json
+          fi
+          cp -f kernel/cache/* cache/downloads/kernel/
+          bash kernel/validate-kernel-deb.sh kernel/cache
+
+      - name: Bootstrap Clean Ubuntu 24.04 + Kali Security RootFS
+        env:
+          XENO_SECURITY_PROFILE: ${{ github.event.inputs.security_profile }}
+        run: |
+          chmod +x scripts/*.sh drivers/*.sh kernel/*.sh xorriso-wrapper.sh
+          sudo env XENO_SECURITY_PROFILE="$XENO_SECURITY_PROFILE" bash scripts/bootstrap-rootfs.sh rootfs
+          sudo env XENO_ROOTFS="$(pwd)/rootfs" bash scripts/sync-rootfs-overlay.sh
+          if [ "$XENO_SECURITY_PROFILE" != "minimal" ]; then
+            sudo chroot rootfs xeno-sec wordlists || true
+          fi
+
+      - name: Run Automated ISO Pipeline (Stage 7 ZSTD L${{ github.event.inputs.squash_level }} SquashFS + ISO Level 3)
+        env:
+          XENO_SQUASH_LEVEL: ${{ github.event.inputs.squash_level }}
+          XENO_SQUASH_PROCS: "2"
+          XENO_SQUASH_MEM: "4G"
+          XENO_SKIP_FEATURE_SETUP: "1"
+        run: |
+          TIER_LOWER=$(echo "${{ github.event.inputs.tier }}" | tr '[:upper:]' '[:lower:]')
+          sudo env \
+            XENO_SQUASH_LEVEL="$XENO_SQUASH_LEVEL" \
+            XENO_SQUASH_PROCS="$XENO_SQUASH_PROCS" \
+            XENO_SQUASH_MEM="$XENO_SQUASH_MEM" \
+            XENO_SKIP_FEATURE_SETUP="1" \
+            bash scripts/auto-build.sh --batch "--tier-${TIER_LOWER}" "--version=${{ github.event.inputs.version }}"
+
+      - name: Headless QEMU Live Boot Smoke Test
+        run: |
+          ISO_FILE=$(find iso/output -name 'xeno_os-*.iso' -type f | head -n1)
+          echo "Testing ISO: $ISO_FILE"
+          XENO_QEMU_TIMEOUT=150 bash scripts/test-qemu-boot.sh "$ISO_FILE"
+
+      - name: Stage ISO Release Assets (auto-split if > 2 GiB GitHub Release limit)
+        id: stage_assets
+        run: |
+          mkdir -p release-iso
+          ISO_FILE=$(find iso/output -name 'xeno_os-*.iso' -type f | head -n1)
+          SHA_FILE="${ISO_FILE}.sha256"
+          ISO_NAME=$(basename "$ISO_FILE")
+          BYTES=$(stat -c%s "$ISO_FILE")
+          echo "iso_path=$ISO_FILE" >> "$GITHUB_OUTPUT"
+          echo "iso_name=$ISO_NAME" >> "$GITHUB_OUTPUT"
+          cp -f "$SHA_FILE" release-iso/
+          if [ "$BYTES" -le 2147483648 ]; then
+            cp -f "$ISO_FILE" release-iso/
+          else
+            echo "ISO is ${BYTES} bytes (> 2 GiB limit); splitting into 1900M parts for GitHub Release..."
+            split -b 1900M -d "$ISO_FILE" "release-iso/${ISO_NAME}.part."
+            cat > "release-iso/REASSEMBLE.txt" << EOF
+          Reassemble full ISO on Linux/macOS/WSL:
+            cat ${ISO_NAME}.part.* > ${ISO_NAME}
+            sha256sum -c ${ISO_NAME}.sha256
+          EOF
+          fi
+          ls -lh release-iso/
+
+      - name: Upload ISO Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xeno-os-${{ github.event.inputs.version }}-iso
+          path: |
+            ${{ steps.stage_assets.outputs.iso_path }}
+            ${{ steps.stage_assets.outputs.iso_path }}.sha256
+          retention-days: 7
+
+      - name: Publish ISO Release
+        if: github.event.inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.event.inputs.version }}-build-${{ github.run_number }}
+          name: "Xeno OS ${{ github.event.inputs.version }} (Build ${{ github.run_number }})"
+          prerelease: ${{ github.event.inputs.tier != 'OMEGA' }}
+          files: release-iso/*
+          body: |
+            Automated Cloud ISO Build (`${{ github.event.inputs.tier }}` / `${{ github.event.inputs.security_profile }}` profile)
+            - Compression: SquashFS ZSTD Level ${{ github.event.inputs.squash_level }} (`1M` blocks)
+            - Verified with `isoinfo`, `unsquashfs -s`, and headless QEMU boot smoke check.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

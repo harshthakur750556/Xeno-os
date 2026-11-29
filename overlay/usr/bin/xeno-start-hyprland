@@ -1,0 +1,150 @@
+#!/bin/bash
+export USER="${USER:-xeno}"
+export HOME="${HOME:-/home/xeno}"
+export LOGNAME="${LOGNAME:-xeno}"
+export XDG_SEAT="${XDG_SEAT:-seat0}"
+export XDG_VTNR="${XDG_VTNR:-1}"
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
+    UID_NUM=$(id -u 2>/dev/null || echo 1000)
+    if mkdir -p "/run/user/$UID_NUM" 2>/dev/null; then
+        export XDG_RUNTIME_DIR="/run/user/$UID_NUM"
+    else
+        export XDG_RUNTIME_DIR="/tmp/runtime-$UID_NUM"
+        mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    fi
+    chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
+
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=Hyprland
+export XDG_CURRENT_DESKTOP=Hyprland
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+export GDK_BACKEND="${GDK_BACKEND:-wayland,x11,*}"
+export CLUTTER_BACKEND=wayland
+export SDL_VIDEODRIVER=wayland
+export WINEESYNC="${WINEESYNC:-1}"
+export WINEFSYNC="${WINEFSYNC:-1}"
+[ -c /dev/ntsync ] && export WINE_NTSYNC="${WINE_NTSYNC:-1}"
+
+SOFTWARE_MODE=0
+force_software() {
+    echo "[xeno-start-hyprland] Engaging Mesa kms_swrast/llvmpipe fallback (${1:-default})" >&2
+    export LIBGL_ALWAYS_SOFTWARE=1
+    export GALLIUM_DRIVER=llvmpipe
+    export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+    export WLR_RENDERER=pixman
+    export WLR_NO_HARDWARE_CURSORS=1
+    export AQ_NO_MODIFIERS=1
+    export AQ_FORCE_LINEAR_BLIT=1
+    export AQ_NO_ATOMIC=1
+    export AQ_FORCE_BPP=24
+    SOFTWARE_MODE=1
+}
+
+if grep -qE '(^|\s)(nomodeset|xeno\.safegraphics=1)(\s|$)' /proc/cmdline 2>/dev/null; then
+    force_software "Kernel boot parameter"
+else
+    VIRT_TYPE="none"
+    command -v systemd-detect-virt >/dev/null 2>&1 && VIRT_TYPE=$(systemd-detect-virt 2>/dev/null || echo "none")
+    if [ "$VIRT_TYPE" != "none" ]; then
+        force_software "Virtual machine ($VIRT_TYPE) detected"
+    else
+        [ -f /usr/bin/xeno-hardware-detect ] && . /usr/bin/xeno-hardware-detect 2>/dev/null || true
+        if [ ! -d /dev/dri ] || [ -z "$(ls /dev/dri 2>/dev/null)" ]; then
+            force_software "No hardware DRM render nodes found"
+        fi
+    fi
+fi
+
+if [ -f /etc/security/limits.d/99-hyprland.conf ]; then
+    ulimit -r 99 2>/dev/null || true
+    ulimit -l unlimited 2>/dev/null || true
+fi
+
+mkdir -p "$HOME/.config/hypr"
+if [ ! -f "$HOME/.config/hypr/hyprland.conf" ]; then
+    cat > "$HOME/.config/hypr/hyprland.conf" << 'H_EOF'
+env = XCURSOR_SIZE,24
+env = XCURSOR_THEME,Adwaita
+monitor=,preferred,auto,1
+input {
+    kb_layout = us
+    follow_mouse = 1
+    touchpad {
+        natural_scroll = true
+    }
+}
+general {
+    gaps_in = 4
+    gaps_out = 8
+    border_size = 2
+    col.active_border = rgba(88c0d0ee) rgba(81a1c1ee) 45deg
+    col.inactive_border = rgba(4c566aaa)
+    layout = dwindle
+}
+decoration {
+    rounding = 8
+    blur {
+        enabled = false
+    }
+}
+animations {
+    enabled = false
+}
+misc {
+    disable_hyprland_logo = true
+    disable_splash_rendering = true
+    force_default_wallpaper = 0
+}
+cursor {
+    no_hardware_cursors = true
+    enable_hyprcursor = false
+}
+bind = SUPER, Space, exec, wofi --show drun
+bind = SUPER, Return, exec, kitty
+bind = SUPER, Q, killactive,
+bind = SUPER, M, exit,
+bind = SUPER, E, exec, thunar
+bind = SUPER, Escape, exec, kitty -e btop
+bind = SUPER SHIFT, F, exec, kitty -e xeno-fetch --live
+bind = SUPER SHIFT, D, exec, kitty -e xeno-doctor
+bind = SUPER SHIFT, R, exec, pkill -x waybar; waybar
+bind = SUPER, 1, workspace, 1
+bind = SUPER, 2, workspace, 2
+bind = SUPER, 3, workspace, 3
+bind = SUPER, 4, workspace, 4
+bind = SUPER SHIFT, 1, movetoworkspace, 1
+bind = SUPER SHIFT, 2, movetoworkspace, 2
+bind = SUPER SHIFT, 3, movetoworkspace, 3
+bind = SUPER SHIFT, 4, movetoworkspace, 4
+exec-once = swaybg -i /usr/share/backgrounds/xeno-wallpaper.png -m fill || swaybg -c "#0c0d12"
+exec-once = waybar
+exec-once = mako
+H_EOF
+    chown -R 1000:1000 "$HOME/.config" 2>/dev/null || true
+fi
+
+launch_hyprland() {
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+        dbus-run-session Hyprland
+    else
+        Hyprland
+    fi
+}
+
+START_TS=$(date +%s)
+launch_hyprland
+RC=$?
+ELAPSED=$(( $(date +%s) - START_TS ))
+if [ "$RC" -ne 0 ] && [ "$SOFTWARE_MODE" -eq 0 ] && [ "$ELAPSED" -le 5 ]; then
+    force_software "Bare-metal Hyprland exited early (rc=$RC in ${ELAPSED}s)"
+    launch_hyprland
+    RC=$?
+fi
+exit "$RC"

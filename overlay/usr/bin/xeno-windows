@@ -1,0 +1,73 @@
+#!/bin/bash
+set -euo pipefail
+cmd="${1:-bottles}"
+
+setup_wine_env() {
+    export WINEESYNC=1
+    export WINEFSYNC=1
+    if [ -c /dev/ntsync ]; then
+        export WINE_NTSYNC=1
+    fi
+}
+
+case "$cmd" in
+    bottles|"")
+        if flatpak info com.usebottles.bottles &>/dev/null; then
+            exec flatpak run com.usebottles.bottles
+        fi
+        setup_wine_env
+        exec winecfg
+        ;;
+    wine)
+        shift
+        setup_wine_env
+        exec wine "$@"
+        ;;
+    sandbox)
+        shift
+        EXE="${1:-}"
+        if [ -z "$EXE" ] || [ ! -f "$EXE" ]; then
+            echo "Usage: xeno-windows sandbox <path-to.exe> [args...]" >&2
+            exit 1
+        fi
+        shift || true
+        setup_wine_env
+        SANDBOX_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/xeno-sandboxes/wine"
+        mkdir -p "$SANDBOX_PREFIX" 2>/dev/null || true
+        export WINEPREFIX="$SANDBOX_PREFIX"
+        if command -v bwrap >/dev/null 2>&1; then
+            # Mount $HOME read-only FIRST, then overlay writable $SANDBOX_PREFIX
+            exec bwrap --ro-bind / / --dev /dev --proc /proc \
+                --bind /tmp /tmp \
+                --ro-bind-try "$HOME" "$HOME" \
+                --bind "$SANDBOX_PREFIX" "$SANDBOX_PREFIX" \
+                --unshare-all --share-net --die-with-parent --new-session \
+                wine "$EXE" "$@"
+        else
+            echo "Warning: bwrap not found, running directly in isolated prefix..." >&2
+            exec wine "$EXE" "$@"
+        fi
+        ;;
+    winetricks)
+        shift
+        setup_wine_env
+        exec winetricks "$@"
+        ;;
+    doctor)
+        echo "=== Xeno Windows Compatibility Doctor ==="
+        echo "Kernel: $(uname -r)"
+        echo -n "Wine: "; command -v wine >/dev/null && wine --version || echo "missing"
+        echo -n "NTSYNC (/dev/ntsync): "; [ -c /dev/ntsync ] && echo "Active" || echo "Unavailable"
+        echo -n "Sandbox Engine: "; command -v bwrap >/dev/null && echo "Ready (Bubblewrap)" || echo "Missing"
+        exit 0
+        ;;
+    *)
+        if [ -f "$cmd" ]; then
+            setup_wine_env
+            exec wine "$@"
+        else
+            echo "Usage: xeno-windows [bottles|wine <exe>|sandbox <exe>|<file.exe>|winetricks|doctor]" >&2
+            exit 1
+        fi
+        ;;
+esac

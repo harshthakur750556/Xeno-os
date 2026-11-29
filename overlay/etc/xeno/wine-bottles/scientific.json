@@ -1,0 +1,7 @@
+{
+  "name": "Scientific Apps",
+  "description": "For MATLAB, Origin, ChemDraw, LabVIEW",
+  "dxvk": false,
+  "vkd3d": false,
+  "components": ["vcruntime2015_2022", "dotnet48", "msxml6"]
+}

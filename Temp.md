@@ -1,3 +1,6 @@
+> [!WARNING]
+> **HISTORICAL ARCHIVE (July 2026 — Superseded)**: This document is an archived multi-agent audit report from July 2026. Several `✅ FIXED` annotations below were applied retroactively in July 2026 and no longer reflect the current on-disk repository state (`v10.0-beta`). See [`README.md`](README.md) and Session 29 of [`CHANGELOG.md`](CHANGELOG.md) for the current validated baseline.
+
 <!-- ═══════════════════════════════════════════════════════════════════════════════ -->
 
 ```

@@ -1,0 +1,26 @@
+#!/bin/bash
+if command -v lspci >/dev/null 2>&1; then
+    PCI_DISPLAY=$(lspci 2>/dev/null | grep -i "vga\|3d\|display" || true)
+    HAS_NVIDIA=$(echo "$PCI_DISPLAY" | grep -qi "nvidia" && echo 1 || echo 0)
+    HAS_AMD=$(echo "$PCI_DISPLAY" | grep -qi "amd\|radeon" && echo 1 || echo 0)
+    HAS_INTEL=$(echo "$PCI_DISPLAY" | grep -qi "intel" && echo 1 || echo 0)
+    NVIDIA_LOADED=0
+    lsmod 2>/dev/null | grep -qE '^nvidia(_drm)?\b' && NVIDIA_LOADED=1
+    if [ "$HAS_NVIDIA" = "1" ] && [ "$NVIDIA_LOADED" = "1" ]; then
+        if [ "$HAS_INTEL" = "1" ] || [ "$HAS_AMD" = "1" ]; then
+            export __NV_PRIME_RENDER_OFFLOAD=1
+            export __VK_LAYER_NV_optimus=NVIDIA_only
+        fi
+        export LIBVA_DRIVER_NAME=nvidia
+        export GBM_BACKEND=nvidia-drm
+        export __GLX_VENDOR_LIBRARY_NAME=nvidia
+        export WLR_NO_HARDWARE_CURSORS=1
+        export NVD_BACKEND=direct
+        export AQ_FORCE_BPP=24
+    elif [ "$HAS_AMD" = "1" ]; then
+        export LIBVA_DRIVER_NAME=radeonsi
+        export VDPAU_DRIVER=radeonsi
+    elif [ "$HAS_INTEL" = "1" ]; then
+        export LIBVA_DRIVER_NAME=iHD
+    fi
+fi

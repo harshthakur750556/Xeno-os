@@ -1,0 +1,22 @@
+#!/bin/bash
+# Xeno OS State Engine - Snapshot Manager
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Error: xeno-snapshot must be run as root (sudo)." >&2
+    exit 1
+fi
+
+SNAP_DIR="/var/lib/xeno/snapshots"
+mkdir -p "$SNAP_DIR"
+
+TAG="${1:-$(date +%Y%m%d_%H%M%S)}"
+TARGET="$SNAP_DIR/snapshot_$TAG"
+
+echo "Creating Xeno OS configuration snapshot: $TAG..."
+mkdir -p "$TARGET"
+tar --warning=no-file-changed --exclude="*.log" --exclude="*.tmp" --exclude="mtab" --exclude=".pwd.lock" \
+    -czf "$TARGET/etc.tar.gz" -C / etc/
+tar -tzf "$TARGET/etc.tar.gz" >/dev/null
+sha256sum "$TARGET/etc.tar.gz" > "$TARGET/etc.tar.gz.sha256"
+echo "Snapshot completed and verified at $TARGET"

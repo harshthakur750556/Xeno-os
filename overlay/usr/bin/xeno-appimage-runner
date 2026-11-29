@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+
+USE_SANDBOX=0
+if [ "${1:-}" = "--sandbox" ] || [ "${1:-}" = "-s" ]; then
+    USE_SANDBOX=1
+    shift
+fi
+if [ "${XENO_SANDBOX:-0}" = "1" ]; then
+    USE_SANDBOX=1
+fi
+
+APP="${1:-}"
+if [ -z "$APP" ] || [ ! -f "$APP" ]; then
+    echo "Usage: xeno-appimage-runner [--sandbox|-s] <path-to.AppImage> [args...]" >&2
+    echo "       Set XENO_SANDBOX=1 to enforce Bubblewrap isolation." >&2
+    exit 1
+fi
+shift || true
+chmod +x "$APP" 2>/dev/null || true
+
+# Direct execution helper (FUSE vs Extract fallback)
+run_direct() {
+    if [ -e /dev/fuse ] && [ -r /dev/fuse ] && [ -w /dev/fuse ]; then
+        exec "$APP" "$@"
+    else
+        exec "$APP" --appimage-extract-and-run "$@"
+    fi
+}
+
+if [ "$USE_SANDBOX" = "1" ] && command -v bwrap >/dev/null 2>&1; then
+    APP_NAME="$(basename "$APP" | sed "s/[^a-zA-Z0-9_-]/_/g")"
+    SANDBOX_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/xeno-sandboxes/appimage/$APP_NAME"
+    mkdir -p "$SANDBOX_DATA" "$HOME/Downloads" 2>/dev/null || true
+    
+    UID_NUM=$(id -u)
+    GID_NUM=$(id -g)
+    
+    BWRAP_ARGS=(
+        --ro-bind / /
+        --dev /dev
+        --proc /proc
+        --bind /tmp /tmp
+        --bind "$SANDBOX_DATA" "$HOME"
+        --bind-try "$HOME/Downloads" "$HOME/Downloads"
+        --unshare-all
+        --share-net
+        --die-with-parent
+        --new-session
+        --uid "$UID_NUM"
+        --gid "$GID_NUM"
+    )
+    
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+        BWRAP_ARGS+=(--ro-bind-try "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR")
+    fi
+    if [ -d "/tmp/.X11-unix" ]; then
+        BWRAP_ARGS+=(--bind-try "/tmp/.X11-unix" "/tmp/.X11-unix")
+    fi
+    
+    if [ -e /dev/fuse ] && [ -r /dev/fuse ] && [ -w /dev/fuse ]; then
+        BWRAP_ARGS+=(--dev-bind-try /dev/fuse /dev/fuse)
+        exec bwrap "${BWRAP_ARGS[@]}" "$APP" "$@"
+    else
+        exec bwrap "${BWRAP_ARGS[@]}" "$APP" --appimage-extract-and-run "$@"
+    fi
+else
+    run_direct "$@"
+fi

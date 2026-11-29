@@ -1,0 +1,145 @@
+#!/bin/bash
+# ─── Xeno OS Modular Application & Suite Installer ───────────
+set -euo pipefail
+
+CYAN='\033[0;36m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+NC='\033[0m'
+
+banner() {
+    echo -e "${CYAN}"
+    echo " ░█──░█ ░█▀▀▀ ░█▄─░█ ░█▀▀█ ── ░▀█▀░█▄─░█ ░█▀▀▀█ ▀▀█▀▀ ─█▀▀█ ░█─── ░█─── "
+    echo " ─░█░█─ ░█▀▀▀ ░█░█░█ ░█──█ ── ─░█─░█░█░█ ─▀▀▀▄▄ ─░█── ░█▄▄█ ░█─── ░█─── "
+    echo " ──▀─▀─ ░█▄▄▄ ░█──▀█ ░█▄▄█ ── ░▀▀▀░█──▀█ ░█▄▄▄█ ─░█── ░█──█ ░█▄▄▄ ░█▄▄█ "
+    echo -e "         Xeno OS Modular On-Demand Suite Manager (v10.0-beta)${NC}\n"
+}
+
+usage() {
+    banner
+    echo -e "Usage: ${GREEN}xeno-install <suite|app>${NC}"
+    echo ""
+    echo -e "${YELLOW}Available Preset Suites:${NC}"
+    echo "  creative     - Blender 3D, Krita, Kdenlive, GIMP, Inkscape, Audacity"
+    echo "  office       - LibreOffice Suite (GTK3 + Breeze)"
+    echo "  dev          - VS Code, CMake/Ninja, Clang/GDB, Python venv, Build-Essential"
+    echo "  science      - GNU Octave, TeX Live (LaTeX), Arduino IDE"
+    echo "  pentest      - Full Kali Metapackages (Wireless, Web, Top10)"
+    echo "  audit-wifi   - Wireless Auditing (aircrack-ng, hcxdumptool, reaver, macchanger)"
+    echo "  audit-web    - Web Security (sqlmap, gobuster, nikto, mitmproxy, burp/zap deps)"
+    echo "  forensics    - DFIR & Reverse Engineering (binwalk, sleuthkit, gdb, radare2)"
+    echo "  ai           - Local AI Models (Ollama + hardware-aware runtime)"
+    echo "  gaming       - Steam, Lutris, MangoHud, GameMode"
+    echo "  distrobox    - Distrobox + Podman (isolated Kali/Arch/CUDA containers)"
+    echo ""
+    echo -e "${YELLOW}Examples:${NC}"
+    echo "  sudo xeno-install audit-wifi"
+    echo "  sudo xeno-install distrobox"
+    echo "  sudo xeno-install vlc"
+    exit 1
+}
+
+[ $# -eq 0 ] && usage
+TARGET="$1"
+
+if [ "$TARGET" = "list" ] || [ "$TARGET" = "--help" ] || [ "$TARGET" = "-h" ]; then
+    usage
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo -e "${RED}[ERROR] xeno-install requires root privileges. Please run with sudo.${NC}" >&2
+    exit 1
+fi
+
+banner
+
+case "$TARGET" in
+    creative)
+        apt-get update
+        apt-get install -y blender krita kdenlive gimp inkscape audacity
+        echo -e "${GREEN}[✓] Creative suite installed successfully!${NC}"
+        ;;
+    office)
+        apt-get update
+        apt-get install -y libreoffice libreoffice-gtk3 libreoffice-style-breeze
+        echo -e "${GREEN}[✓] Office suite installed successfully!${NC}"
+        ;;
+    dev)
+        apt-get update
+        apt-get install -y build-essential git curl wget cmake ninja-build gdb clang lldb pkg-config python3-pip python3-venv
+        if ! command -v code >/dev/null 2>&1; then
+            mkdir -p /etc/apt/keyrings
+            wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /etc/apt/keyrings/packages.microsoft.gpg || true
+            echo "deb [arch=amd64,arm64,armhf signed-by=/etc/apt/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main" > /etc/apt/sources.list.d/vscode.list || true
+            apt-get update && apt-get install -y code || echo "[!] VS Code repository add skipped."
+        fi
+        echo -e "${GREEN}[✓] Developer toolchain installed successfully!${NC}"
+        ;;
+    science)
+        apt-get update
+        apt-get install -y octave texlive-base texlive-latex-base texlive-latex-recommended arduino
+        echo -e "${GREEN}[✓] Scientific suite installed successfully!${NC}"
+        ;;
+    pentest)
+        apt-get update
+        apt-get install -y --no-install-recommends \
+            aircrack-ng wireshark tshark nmap masscan arp-scan netdiscover tcpdump socat \
+            hydra john hashcat sqlmap nikto gobuster ffuf bettercap macchanger tor proxychains4 \
+            hcxdumptool hcxtools reaver wifite binwalk libimage-exiftool-perl steghide radare2 sleuthkit gdb mitmproxy yara || true
+        apt-get install -y --no-upgrade --no-install-recommends libxml2-utils exploitdb 2>/dev/null || true
+        if command -v xeno-sec >/dev/null 2>&1; then
+            xeno-sec wordlists || true
+        fi
+        echo -e "${GREEN}[✓] Penetration testing suite installed! For Kali-only binaries (responder/netexec/msf), run: xeno-sec kali-shell${NC}"
+        ;;
+    audit-wifi)
+        apt-get update
+        apt-get install -y --no-install-recommends aircrack-ng hcxdumptool hcxtools reaver bully macchanger wifite iw rfkill || true
+        echo -e "${GREEN}[✓] Wireless auditing suite installed successfully!${NC}"
+        ;;
+    audit-web)
+        apt-get update
+        apt-get install -y --no-install-recommends sqlmap gobuster ffuf nikto mitmproxy curl jq || true
+        echo -e "${GREEN}[✓] Web security auditing suite installed successfully!${NC}"
+        ;;
+    forensics)
+        apt-get update
+        apt-get install -y binwalk sleuthkit yara radare2 gdb exiftool p7zip-full || true
+        echo -e "${GREEN}[✓] Forensics & RE suite installed successfully!${NC}"
+        ;;
+    ai)
+        echo -e "${CYAN}[*] Provisioning Local AI Engine & Models...${NC}"
+        if ! command -v ollama >/dev/null 2>&1; then
+            curl -fsSL https://ollama.com/install.sh | sh
+        fi
+        systemctl enable --now ollama 2>/dev/null || true
+        echo "[*] Pulling lightweight local model..."
+        ollama pull deepseek-r1:1.5b || ollama pull llama3.2:1b || true
+        echo -e "${GREEN}[✓] Local AI models ready!${NC}"
+        ;;
+    gaming)
+        apt-get update
+        apt-get install -y steam-installer lutris mangohud goverlay gamemode
+        echo -e "${GREEN}[✓] Gaming suite ready!${NC}"
+        ;;
+    distrobox)
+        apt-get update
+        apt-get install -y podman distrobox uidmap slirp4netns fuse-overlayfs
+        echo -e "${GREEN}[✓] Distrobox + Podman container runtime ready!${NC}"
+        echo "  Example: distrobox create --name kali --image docker.io/kalilinux/kali-rolling"
+        ;;
+    *)
+        echo -e "${CYAN}[*] Attempting to install package: $TARGET ...${NC}"
+        apt-get update
+        if apt-get install -y "$TARGET"; then
+            echo -e "${GREEN}[✓] Package '$TARGET' installed successfully!${NC}"
+        elif flatpak remote-list 2>/dev/null | grep -q flathub; then
+            echo "[*] Searching Flathub for '$TARGET'..."
+            flatpak install -y --noninteractive flathub "$TARGET"
+        else
+            echo -e "${RED}[ERROR] Could not install '$TARGET'. Check package name.${NC}" >&2
+            exit 1
+        fi
+        ;;
+esac

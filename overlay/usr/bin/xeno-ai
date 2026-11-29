@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+case "${1:-status}" in
+    status)
+        echo "=== Xeno Local AI Engine (127.0.0.1:11434) ==="
+        systemctl is-active xeno-ai-engine 2>/dev/null && echo "State: Running" || echo "State: Inactive (Opt-in)"
+        ;;
+    start)
+        sudo systemctl start xeno-ai-engine
+        echo "Local AI engine started."
+        ;;
+    stop)
+        sudo systemctl stop xeno-ai-engine
+        echo "Local AI engine stopped."
+        ;;
+    *)
+        echo "Usage: xeno-ai {status|start|stop|enable|disable}"
+        ;;
+esac

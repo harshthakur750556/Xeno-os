@@ -1,0 +1,8 @@
+{
+  "Scientific": ["jupyter-notebook", "octave", "paraview", "avogadro", "wireshark", "aircrack-ng"],
+  "Creative": ["blender", "gimp", "inkscape", "krita", "kdenlive", "obs", "audacity"],
+  "Development": ["code", "gitk", "arduino"],
+  "Office": ["libreoffice-writer", "libreoffice-calc", "libreoffice-impress"],
+  "Security": ["wireshark", "aircrack-ng"],
+  "System": ["gparted", "timeshift", "bottles"]
+}

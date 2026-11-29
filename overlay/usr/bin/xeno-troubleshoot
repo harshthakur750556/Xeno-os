@@ -1,0 +1,35 @@
+#!/bin/bash
+# Xeno OS Unified Troubleshooting & Triage Center
+set -uo pipefail
+
+MODE="${1:-all}"
+
+case "$MODE" in
+    -h|--help|help)
+        echo "Usage: xeno-troubleshoot [all|doctor|insights|crashes|packages|sos]"
+        exit 0
+        ;;
+    doctor)
+        exec /usr/bin/xeno-doctor
+        ;;
+    insights)
+        exec /usr/bin/xeno-reaper --insights
+        ;;
+    crashes)
+        exec /usr/bin/xeno-reaper --crashes
+        ;;
+    packages)
+        exec /usr/bin/xeno-reaper --packages
+        ;;
+    sos)
+        exec /usr/bin/xeno-reaper --sos
+        ;;
+    all|*)
+        /usr/bin/xeno-doctor || true
+        if [ -x /usr/bin/xeno-reaper ]; then
+            /usr/bin/xeno-reaper --insights || true
+            /usr/bin/xeno-reaper --crashes || true
+            /usr/bin/xeno-reaper --packages || true
+        fi
+        ;;
+esac

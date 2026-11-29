@@ -1,0 +1,5 @@
+#!/bin/bash
+if grep -q "xeno.session=x11" /proc/cmdline; then
+    systemctl disable xeno-session.service 2>/dev/null || true
+    systemctl enable xeno-x11-session.service 2>/dev/null || true
+fi

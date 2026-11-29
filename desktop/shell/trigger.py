@@ -1,9 +1,22 @@
 #!/usr/bin/env python3
+import os
 import sys
 import socket
 import json
 
-SOCKET_PATH = "/tmp/xeno-ipc.sock"
+
+def resolve_socket_path():
+    if os.environ.get("XENO_IPC_SOCKET"):
+        return os.environ["XENO_IPC_SOCKET"]
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime_dir:
+        candidate = os.path.join(runtime_dir, "xeno-ipc.sock")
+        if os.path.exists(candidate):
+            return candidate
+    return "/tmp/xeno-ipc.sock"
+
+
+SOCKET_PATH = resolve_socket_path()
 
 def send_ipc(payload):
     try:

@@ -1,0 +1,9 @@
+[Unit]
+Description=Xeno OS Autonomous Self-Healing & Memory Optimization
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/xeno-self-heal
+StandardOutput=journal
+StandardError=journal

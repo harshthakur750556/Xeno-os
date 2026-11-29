@@ -1,0 +1,8 @@
+[Unit]
+Description=Xeno OS Kernel Auto-Update Check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/xeno/kernel-autoupdate.sh

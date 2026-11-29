@@ -1,0 +1,14 @@
+#!/bin/bash
+export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.bun/bin:/home/xeno/.bun/bin:${PATH:-}"
+SHELL_DIR="/usr/lib/xeno/shell"
+[ ! -d "$SHELL_DIR" ] && SHELL_DIR="$HOME/desktop/shell"
+[ ! -d "$SHELL_DIR" ] && SHELL_DIR="/home/xeno/desktop/shell"
+
+BUN_BIN="$(command -v bun 2>/dev/null || echo /usr/local/bin/bun)"
+if [ -x "$BUN_BIN" ] && [ -f "$SHELL_DIR/app.ts" ]; then
+    cd "$SHELL_DIR" || exit 1
+    exec "$BUN_BIN" run app.ts
+else
+    echo "Fallback: Astal shell runtime not found." >&2
+    exit 1
+fi

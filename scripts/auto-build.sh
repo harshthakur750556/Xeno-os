@@ -45,7 +45,7 @@ LAST_BUILD_ISO="NONE"
 LAST_BUILD_SIZE="0B"
 LAST_BUILD_SHA256="NONE"
 
-WIN_HOST_DIR="/mnt/c/Users/harsh"
+WIN_HOST_DIR="${XENO_EXPORT_DIR:-}"
 TIER_NAME="BETA VERSION"
 ISO_NAME="xeno_os-${BUILD_VERSION}.iso"
 OUTPUT_DIR="$WS_DIR/iso/output/$TIER_NAME"
@@ -402,11 +402,11 @@ fi
 resolve_tier_and_iso
 mkdir -p "$OUTPUT_DIR" "$WS_DIR/iso/output/BETA VERSION"
 
-# Clean up all older ISO and SHA256 versions across WSL & Windows host across all tiers
-find "$WS_DIR/iso/output" -maxdepth 2 \( -name "xeno_os*.iso*" -o -name "xeno_os*.sha256" \) ! -name "${ISO_NAME}*" -delete 2>/dev/null || true
-if [ -d "$WIN_HOST_DIR" ]; then
-    mkdir -p "$WIN_HOST_DIR/$TIER_NAME" "$WIN_HOST_DIR/BETA VERSION" 2>/dev/null || true
-    find "$WIN_HOST_DIR" -maxdepth 2 \( -name "xeno_os*.iso*" -o -name "xeno_os*.sha256" \) ! -name "${ISO_NAME}*" -delete 2>/dev/null || true
+# Clean up older ISOs only in the active target tier directory
+find "$OUTPUT_DIR" -maxdepth 1 \( -name "xeno_os*.iso*" -o -name "xeno_os*.sha256" \) ! -name "${ISO_NAME}*" -delete 2>/dev/null || true
+if [ -n "$WIN_HOST_DIR" ] && [ -d "$WIN_HOST_DIR" ]; then
+    mkdir -p "$WIN_HOST_DIR/$TIER_NAME" 2>/dev/null || true
+    find "$WIN_HOST_DIR/$TIER_NAME" -maxdepth 1 \( -name "xeno_os*.iso*" -o -name "xeno_os*.sha256" \) ! -name "${ISO_NAME}*" -delete 2>/dev/null || true
 fi
 ROOTFS="$WS_DIR/rootfs"
 CACHE_DIR="$WS_DIR/kernel/cache"
@@ -863,12 +863,13 @@ fi
 # ── STAGE 5: Sync desktop & install feature stacks ───────────
 render_stage_progress 5
 sync_desktop_env() {
-    # 1. Sync desktop shell to /home/xeno/desktop and /etc/skel/desktop
+    # 1. Sync lightweight desktop assets/theme to /home/xeno/desktop and /etc/skel/desktop (no duplicate node_modules)
     mkdir -p "$ROOTFS/home/xeno/desktop" "$ROOTFS/etc/skel/desktop" "$ROOTFS/usr/lib/xeno/shell"
     rsync -a --delete \
         --exclude='*.local' \
         --exclude='.config/' \
         --exclude='custom/' \
+        --exclude='node_modules/' \
         --exclude='__pycache__' \
         --exclude='*.pyc' \
         --exclude='*.pyo' \
@@ -880,6 +881,7 @@ sync_desktop_env() {
         --exclude='*.local' \
         --exclude='.config/' \
         --exclude='custom/' \
+        --exclude='node_modules/' \
         --exclude='__pycache__' \
         --exclude='*.pyc' \
         --exclude='*.pyo' \
@@ -887,6 +889,7 @@ sync_desktop_env() {
         --exclude='.git' \
         "$WS_DIR/desktop/" "$ROOTFS/etc/skel/desktop/"
 
+    # Canonical Astal/Bun shell lives solely under /usr/lib/xeno/shell
     rsync -a --delete \
         --exclude='*.local' \
         --exclude='__pycache__' \
@@ -895,20 +898,16 @@ sync_desktop_env() {
         --exclude='.git' \
         "$WS_DIR/desktop/shell/" "$ROOTFS/usr/lib/xeno/shell/"
 
-    # 2. Sync management scripts
-    rsync -a --delete \
-        --exclude='*.local' \
-        --exclude='__pycache__' \
-        --exclude='*.pyc' \
-        --exclude='*.pyo' \
-        --exclude='.git' \
-        "$WS_DIR/scripts/" "$ROOTFS/home/xeno/scripts/"
+    # 2. Deploy unified Python diagnostic engine to /usr/bin/xeno-reaper
+    if [ -f "$WS_DIR/scripts/xeno-reaper.py" ]; then
+        install -m 0755 "$WS_DIR/scripts/xeno-reaper.py" "$ROOTFS/usr/bin/xeno-reaper"
+    fi
 
     # 3. Ensure profile and bashrc in /etc/skel match
     [ -f "$ROOTFS/home/xeno/.profile" ] && cp -f "$ROOTFS/home/xeno/.profile" "$ROOTFS/etc/skel/.profile"
     [ -f "$ROOTFS/home/xeno/.bashrc" ] && cp -f "$ROOTFS/home/xeno/.bashrc" "$ROOTFS/etc/skel/.bashrc"
 
-    chown -R 1000:1000 "$ROOTFS/home/xeno/desktop" "$ROOTFS/home/xeno/scripts" "$ROOTFS/etc/skel/desktop" 2>/dev/null || true
+    chown -R 1000:1000 "$ROOTFS/home/xeno/desktop" "$ROOTFS/etc/skel/desktop" 2>/dev/null || true
 
     rm -f "$ROOTFS/home/xeno/.bash_history" "$ROOTFS/home/xeno/.lesshst" "$ROOTFS/home/xeno/.python_history" 2>/dev/null || true
     rm -f "$ROOTFS/root/.bash_history" "$ROOTFS/root/.lesshst" 2>/dev/null || true
@@ -917,11 +916,14 @@ export -f sync_desktop_env
 run_with_spinner "Syncing desktop shell & management scripts to RootFS & skel" 5 sync_desktop_env
 
 if [ "${XENO_SKIP_FEATURE_SETUP:-0}" != "1" ]; then
-    if [ ! -x "$ROOTFS/usr/bin/xeno-windows" ] || [ ! -x "$ROOTFS/usr/bin/xeno-appimage-runner" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
-        run_with_spinner "Setting up Windows & AppImage compatibility stack (Wine/DXVK/Bottles)" 6 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-compat
+    if [ ! -x "$ROOTFS/usr/bin/xeno-windows" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
+        run_with_spinner "Setting up Windows compatibility stack (Wine/DXVK/Bottles)" 6 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-compat
     fi
     if [ ! -x "$ROOTFS/usr/bin/xeno-wifi-monitor" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
         run_with_spinner "Setting up Security & wireless injection stack" 6 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-security
+    fi
+    if [ ! -x "$ROOTFS/usr/bin/xeno-ai-engine" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
+        run_with_spinner "Setting up Local AI Engine & Bubblewrap sandbox" 4 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-ai
     fi
     if [ -x "$WS_DIR/drivers/install-oot-wifi.sh" ]; then
         run_with_spinner "Building & installing Realtek RTL8812AU OOT injection driver" 4 env XENO_ROOTFS="$ROOTFS" bash "$WS_DIR/drivers/install-oot-wifi.sh"
@@ -1031,30 +1033,21 @@ serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1
 terminal_input serial console
 terminal_output serial console
 
-set timeout=5
+set timeout=3
 set default=0
-
 menuentry "Xeno OS (Universal)" {
     linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os quiet splash ---
     initrd /casper/initrd
 }
-
-menuentry "Xeno OS (Safe Graphics / Software Fallback - llvmpipe nomodeset)" {
-    linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os nomodeset xeno.software_render=1 ---
+menuentry "Xeno OS (Safe Graphics / nomodeset)" {
+    linux /casper/vmlinuz boot=casper nomodeset xeno.safegraphics=1 console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os ---
     initrd /casper/initrd
 }
-
-menuentry "Xeno OS (Recovery Console / Single-User Mode)" {
-    linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os single systemd.unit=rescue.target ---
+menuentry "Xeno OS (Copy to RAM - toram)" {
+    linux /casper/vmlinuz boot=casper toram console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os ---
     initrd /casper/initrd
 }
 EOF
-
-# Stage Unified Kernel Image (UKI) for direct UEFI Secure Boot
-if [ -f "$WS_DIR/scripts/xeno-build-uki.sh" ]; then
-    mkdir -p "$WS_DIR/iso/build/EFI/Linux"
-    bash "$WS_DIR/scripts/xeno-build-uki.sh" "$WS_DIR/iso/build/EFI/Linux/xeno-os.efi" || true
-fi
 
 # ── STAGE 7: Optimization & Smart SquashFS Compression ───────
 render_stage_progress 7
@@ -1093,8 +1086,11 @@ optimize_rootfs_caches() {
     rm -rf "$ROOTFS/usr/share/doc"/* "$ROOTFS/usr/share/man"/* "$ROOTFS/usr/share/help"/* "$ROOTFS/usr/share/info"/* 2>/dev/null || true
     rm -rf "$ROOTFS/usr/share/gtk-doc"/* "$ROOTFS/usr/share/gnome/help"/* 2>/dev/null || true
 
-    # 5. Prune C/C++ development headers & Go source trees (not needed in live runtime)
-    rm -rf "$ROOTFS/usr/include"/* "$ROOTFS/usr/src"/* "$ROOTFS/usr/share/go-"* "$ROOTFS/usr/lib/go-"* 2>/dev/null || true
+    # 5. Prune C/C++ development headers & Go source trees, preserving active xeno kernel headers for DKMS
+    rm -rf "$ROOTFS/usr/include"/* "$ROOTFS/usr/share/go-"* "$ROOTFS/usr/lib/go-"* 2>/dev/null || true
+    if [ -d "$ROOTFS/usr/src" ]; then
+        find "$ROOTFS/usr/src" -mindepth 1 -maxdepth 1 ! -name "*xeno*" -exec rm -rf {} + 2>/dev/null || true
+    fi
     rm -rf "$ROOTFS/usr/local/lib/ollama/cuda_v12" "$ROOTFS/usr/local/lib/ollama/cuda_v13" 2>/dev/null || true
 
     # 6. Prune debug symbols & unused compilers
@@ -1125,14 +1121,40 @@ optimize_rootfs_caches() {
     find "$WS_DIR/cache" "$WS_DIR/kernel/cache" -maxdepth 2 -type f \( -name "*.part" -o -name "*.tmp" -o -name "*.dpkg-new" \) -delete 2>/dev/null || true
 
     mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/tmp" "$ROOTFS/run"
-    touch "$ROOTFS/proc/.keep" "$ROOTFS/sys/.keep" "$ROOTFS/dev/.keep" "$ROOTFS/tmp/.keep" "$ROOTFS/run/.keep"
+    chown 0:0 "$ROOTFS" "$ROOTFS/var" "$ROOTFS/var/lib" 2>/dev/null || true
+    rm -f "$ROOTFS/proc/.keep" "$ROOTFS/sys/.keep" "$ROOTFS/dev/.keep" "$ROOTFS/tmp/.keep" "$ROOTFS/run/.keep" 2>/dev/null || true
 }
 export -f optimize_rootfs_caches
 run_with_spinner "Purging temporary build caches, bytecode, and CUDA runtimes" 10 optimize_rootfs_caches
 
 build_squashfs_image() {
+    local avail_mb
+    avail_mb=$(awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 4096)
+
+    local sq_level="${XENO_SQUASH_LEVEL:-}"
+    local sq_block="${XENO_SQUASH_BLOCK:-}"
+    local sq_procs="${XENO_SQUASH_PROCS:-}"
+    local sq_mem="${XENO_SQUASH_MEM:-}"
+
+    if [ -z "$sq_level" ]; then
+        if [ "$avail_mb" -ge 10240 ]; then
+            sq_level=19; sq_block="1M"; sq_procs="${sq_procs:-2}"; sq_mem="${sq_mem:-4G}"
+        elif [ "$avail_mb" -ge 5120 ]; then
+            sq_level=12; sq_block="512K"; sq_procs="${sq_procs:-2}"; sq_mem="${sq_mem:-1536M}"
+        else
+            sq_level=6; sq_block="256K"; sq_procs="${sq_procs:-1}"; sq_mem="${sq_mem:-512M}"
+        fi
+    else
+        sq_block="${sq_block:-1M}"
+        sq_procs="${sq_procs:-2}"
+        sq_mem="${sq_mem:-2G}"
+    fi
+
+    echo "SquashFS profile: zstd L${sq_level}, block=${sq_block}, procs=${sq_procs}, mem=${sq_mem} (MemAvailable=${avail_mb}MiB)"
     mksquashfs "$ROOTFS" "$WS_DIR/iso/build/casper/filesystem.squashfs" \
-        -comp zstd -Xcompression-level 19 -b 1M -noappend -progress \
+        -comp zstd -Xcompression-level "$sq_level" -b "$sq_block" \
+        -processors "$sq_procs" -mem "$sq_mem" \
+        -noappend -progress \
         -wildcards \
         -e "proc/*" "sys/*" "dev/*" "tmp/*" "run/*" \
         -e "var/cache/*" "var/log/*" "var/tmp/*" "var/backups/*" "var/crash/*" \
@@ -1142,14 +1164,14 @@ build_squashfs_image() {
         -e "home/*/.cache/*" "home/*/.npm/*" \
         -e "usr/share/doc/*" "usr/share/man/*" "usr/share/info/*" "usr/share/help/*" \
         -e "usr/share/gtk-doc/*" "usr/share/gnome/help/*" \
-        -e "usr/include/*" "usr/src/*" \
+        -e "usr/include/*" \
         -e "usr/lib/debug/*" \
         -e "usr/local/lib/ollama/cuda_*" \
         -e "**/__pycache__/*" "**/*.pyc" "**/*.pyo" \
         -e "proc/.*" "sys/.*" "dev/.*" "tmp/.*" "run/.*"
 }
 export -f build_squashfs_image
-run_with_spinner "Compressing RootFS into SquashFS (ZSTD L19, 1MB blocks)" 80 build_squashfs_image
+run_with_spinner "Compressing RootFS into SquashFS (Adaptive ZSTD, OOM-safe)" 80 build_squashfs_image
 printf "%s\n" "$(du -sx --block-size=1 "$ROOTFS" | cut -f1)" > "$WS_DIR/iso/build/casper/filesystem.size"
 
 # ── STAGE 8: GRUB Bootloaders Assembly (Dual BIOS + UEFI) ────
@@ -1190,11 +1212,25 @@ generate_iso_master() {
 export -f generate_iso_master
 run_with_spinner "Building bootable ISO image via xorriso-wrapper (Level 3)" 30 generate_iso_master
 
+# Verify SquashFS & ISO integrity (catch truncated/incomplete writes)
+if command -v unsquashfs >/dev/null 2>&1; then
+    unsquashfs -s "$WS_DIR/iso/build/casper/filesystem.squashfs" >/dev/null
+fi
+if command -v isoinfo >/dev/null 2>&1; then
+    VOL_BLOCKS=$(isoinfo -d -i "$LOCAL_ISO_PATH" | awk -F: '/Volume size is:/ {gsub(/[^0-9]/,"",$2); print $2}')
+    ACTUAL_BYTES=$(stat -c%s "$LOCAL_ISO_PATH")
+    EXPECTED_BYTES=$(( VOL_BLOCKS * 2048 ))
+    if [ "$ACTUAL_BYTES" -lt "$EXPECTED_BYTES" ]; then
+        echo -e "${C_RED}ERROR: Generated ISO is truncated ($ACTUAL_BYTES < $EXPECTED_BYTES bytes).${C_RESET}"
+        exit 1
+    fi
+fi
+
 (cd "$OUTPUT_DIR" && sha256sum "${ISO_NAME}" > "${ISO_NAME}.sha256")
 ln -sf "$LOCAL_ISO_PATH" "$WS_DIR/iso/output/${ISO_NAME}" 2>/dev/null || true
 ln -sf "${LOCAL_ISO_PATH}.sha256" "$WS_DIR/iso/output/${ISO_NAME}.sha256" 2>/dev/null || true
 
-if [ -d "$WIN_HOST_DIR" ]; then
+if [ -n "$WIN_HOST_DIR" ] && [ -d "$WIN_HOST_DIR" ]; then
     copy_win_host() {
         mkdir -p "$WIN_HOST_DIR/$TIER_NAME" 2>/dev/null || true
         cp "$LOCAL_ISO_PATH" "$WIN_HOST_DIR/$TIER_NAME/${ISO_NAME}" 2>/dev/null || dd if="$LOCAL_ISO_PATH" of="$WIN_HOST_DIR/$TIER_NAME/${ISO_NAME}" bs=64M conv=fsync 2>/dev/null || true

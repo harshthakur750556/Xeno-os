@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=AppImage Runner
+Exec=xeno-appimage-runner %f
+Icon=application-x-executable
+Terminal=false
+Type=Application
+MimeType=application/vnd.appimage;application/x-iso9660-appimage;
+Categories=Utility;

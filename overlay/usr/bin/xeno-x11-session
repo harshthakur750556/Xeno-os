@@ -1,0 +1,2 @@
+#!/bin/bash
+exec startx /home/xeno/.xinitrc -- :0 vt7

@@ -1,0 +1,93 @@
+#!/bin/bash
+# Xeno OS — Transparent Tor Proxy & IPv6 Leak Guard
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run as root: sudo $0 {start|stop|status}" >&2
+    exit 1
+fi
+
+TOR_CONFIG="/etc/tor/xeno-torrc"
+CMD="${1:-status}"
+
+ensure_tor_config() {
+    mkdir -p /etc/tor
+    cat > "$TOR_CONFIG" << 'EOF'
+VirtualAddrNetworkIPv4 10.192.0.0/10
+AutomapHostsOnResolve 1
+TransPort 127.0.0.1:9040
+DNSPort 127.0.0.1:5353
+EOF
+    if [ -f /etc/tor/torrc ] && ! grep -q '^TransPort ' /etc/tor/torrc; then
+        printf '\n# Added by xeno-tor-proxy\n%%include /etc/tor/xeno-torrc\n' >> /etc/tor/torrc
+    fi
+}
+
+setup_chains() {
+    TOR_UID=$(id -u debian-tor 2>/dev/null || echo "")
+    if [ -z "$TOR_UID" ]; then
+        echo "ERROR: debian-tor user not found. Is 'tor' installed?" >&2
+        exit 1
+    fi
+
+    # IPv4 NAT chain (non-destructive to unrelated rules)
+    iptables -t nat -N XENO_TOR 2>/dev/null || iptables -t nat -F XENO_TOR
+    iptables -t nat -D OUTPUT -j XENO_TOR 2>/dev/null || true
+    iptables -t nat -A OUTPUT -j XENO_TOR
+
+    iptables -t nat -A XENO_TOR -m owner --uid-owner "$TOR_UID" -j RETURN
+    iptables -t nat -A XENO_TOR -d 127.0.0.0/8 -j RETURN
+    iptables -t nat -A XENO_TOR -d 10.0.0.0/8 -j RETURN
+    iptables -t nat -A XENO_TOR -d 172.16.0.0/12 -j RETURN
+    iptables -t nat -A XENO_TOR -d 192.168.0.0/16 -j RETURN
+    iptables -t nat -A XENO_TOR -p udp --dport 53 -j REDIRECT --to-ports 5353
+    iptables -t nat -A XENO_TOR -p tcp --syn -j REDIRECT --to-ports 9040
+
+    # Block IPv6 outbound leaks while transparent Tor is active
+    if command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -N XENO_TOR_V6 2>/dev/null || ip6tables -F XENO_TOR_V6
+        ip6tables -D OUTPUT -j XENO_TOR_V6 2>/dev/null || true
+        ip6tables -I OUTPUT 1 -j XENO_TOR_V6
+        ip6tables -A XENO_TOR_V6 -o lo -j RETURN
+        ip6tables -A XENO_TOR_V6 -j REJECT
+    fi
+}
+
+teardown_chains() {
+    iptables -t nat -D OUTPUT -j XENO_TOR 2>/dev/null || true
+    iptables -t nat -F XENO_TOR 2>/dev/null || true
+    iptables -t nat -X XENO_TOR 2>/dev/null || true
+
+    if command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -D OUTPUT -j XENO_TOR_V6 2>/dev/null || true
+        ip6tables -F XENO_TOR_V6 2>/dev/null || true
+        ip6tables -X XENO_TOR_V6 2>/dev/null || true
+    fi
+}
+
+case "$CMD" in
+    start)
+        ensure_tor_config
+        systemctl restart tor
+        setup_chains
+        echo "Transparent Tor proxy enabled (IPv4 TCP:9040, DNS:5353, IPv6 leak-blocked)."
+        ;;
+    stop)
+        teardown_chains
+        echo "Transparent Tor proxy disabled (existing firewall rules preserved)."
+        ;;
+    status)
+        echo "=== Tor Service ==="
+        systemctl is-active tor 2>/dev/null || echo "inactive"
+        echo "=== IPv4 XENO_TOR NAT Chain ==="
+        iptables -t nat -L XENO_TOR -n -v 2>/dev/null || echo "(not active)"
+        if command -v ip6tables >/dev/null 2>&1; then
+            echo "=== IPv6 XENO_TOR_V6 Leak Guard ==="
+            ip6tables -L XENO_TOR_V6 -n -v 2>/dev/null || echo "(not active)"
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status}" >&2
+        exit 1
+        ;;
+esac

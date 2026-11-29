@@ -1,0 +1,46 @@
+#!/bin/bash
+# Xeno OS State Engine - Rollback Manager
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Error: xeno-rollback must be run as root (sudo)." >&2
+    exit 1
+fi
+
+SNAP_DIR="/var/lib/xeno/snapshots"
+INCLUDE_IDENTITY=0
+if [ "${1:-}" = "--include-identity" ]; then
+    INCLUDE_IDENTITY=1
+fi
+
+echo "=== Xeno OS State Engine Rollback ==="
+LATEST=$(ls -td "$SNAP_DIR"/snapshot_* 2>/dev/null | head -n1 || true)
+
+if [ -z "$LATEST" ] || [ ! -f "$LATEST/etc.tar.gz" ]; then
+    echo "No valid snapshots found in $SNAP_DIR." >&2
+    exit 1
+fi
+
+if [ -f "$LATEST/etc.tar.gz.sha256" ]; then
+    (cd "$LATEST" && sha256sum -c etc.tar.gz.sha256)
+fi
+
+echo "Restoring configuration from snapshot: $LATEST..."
+EXCLUDES=(
+    --exclude="etc/passwd*"
+    --exclude="etc/shadow*"
+    --exclude="etc/group*"
+    --exclude="etc/gshadow*"
+    --exclude="etc/subuid*"
+    --exclude="etc/subgid*"
+    --exclude="etc/machine-id"
+    --exclude="etc/fstab"
+    --exclude="etc/crypttab"
+)
+
+if [ "$INCLUDE_IDENTITY" -eq 1 ]; then
+    tar -xzf "$LATEST/etc.tar.gz" -C /
+else
+    tar "${EXCLUDES[@]}" -xzf "$LATEST/etc.tar.gz" -C /
+fi
+echo "Configuration restored safely."

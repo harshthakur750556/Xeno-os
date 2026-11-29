@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic Xeno OS Self-Healing & Memory Compaction Timer
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

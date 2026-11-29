@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Xeno-Sec Cybersecurity Suite
+Comment=Pentesting, Wireless Injection Lab, OPSEC & Kali Container Launcher
+Exec=kitty -e xeno-sec menu
+Icon=security-high
+Terminal=false
+Type=Application
+Categories=System;Security;Network;

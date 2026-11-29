@@ -5,6 +5,7 @@ import { notificationQueue, handleIPCRequest } from "./state";
 export function startNotificationServer() {
   try {
     Bun.serve({
+      hostname: "127.0.0.1",
       port: 5050,
       async fetch(req: any) {
         if (req.method === "POST") {

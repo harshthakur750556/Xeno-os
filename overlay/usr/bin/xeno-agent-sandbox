@@ -1,0 +1,10 @@
+#!/bin/bash
+if ! command -v bwrap >/dev/null; then
+    exec "$@"
+fi
+exec bwrap --ro-bind / / --dev /dev --proc /proc \
+           --bind /tmp /tmp \
+           --unshare-all --share-net \
+           --new-session --die-with-parent \
+           --uid 1000 --gid 1000 \
+           "$@"

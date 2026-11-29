@@ -1,0 +1,13 @@
+[Unit]
+Description=Xeno OS Local AI Engine
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/xeno-ai-engine
+Restart=on-failure
+RestartSec=5
+User=xeno
+
+[Install]
+WantedBy=multi-user.target
