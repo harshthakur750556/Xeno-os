@@ -1,0 +1,71 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 34,
+    "spacing": 6,
+    "modules-left": [
+        "custom/launcher",
+        "hyprland/workspaces",
+        "hyprland/window"
+    ],
+    "modules-center": [
+        "clock"
+    ],
+    "modules-right": [
+        "cpu",
+        "memory",
+        "network",
+        "pulseaudio",
+        "custom/power"
+    ],
+    "custom/launcher": {
+        "format": " \u2756 XENO ",
+        "on-click": "wofi --show drun",
+        "tooltip": false
+    },
+    "hyprland/workspaces": {
+        "format": "{id}",
+        "on-click": "activate",
+        "all-outputs": true,
+        "persistent-workspaces": {
+            "*": 5
+        }
+    },
+    "hyprland/window": {
+        "format": "{title}",
+        "max-length": 40,
+        "separate-outputs": true
+    },
+    "clock": {
+        "interval": 1,
+        "format": "{:%H:%M:%S   \u2022   %a, %b %d}",
+        "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>"
+    },
+    "cpu": {
+        "interval": 2,
+        "format": "CPU: {usage}%",
+        "tooltip": true
+    },
+    "memory": {
+        "interval": 2,
+        "format": "RAM: {percentage}% ({used:0.1f}G/{total:0.1f}G)",
+        "tooltip": true
+    },
+    "network": {
+        "format-wifi": "WiFi: {essid} ({signalStrength}%)",
+        "format-ethernet": "ETH: {ipaddr}",
+        "format-linked": "ETH (No IP)",
+        "format-disconnected": "Offline",
+        "tooltip-format": "{ifname}: {ipaddr}/{cidr}"
+    },
+    "pulseaudio": {
+        "format": "VOL: {volume}%",
+        "format-muted": "MUTED",
+        "on-click": "pavucontrol || kitty -e alsamixer"
+    },
+    "custom/power": {
+        "format": " \u23fb ",
+        "on-click": "poweroff",
+        "tooltip": false
+    }
+}

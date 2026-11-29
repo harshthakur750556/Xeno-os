@@ -1,0 +1,115 @@
+
+* {
+    border: none;
+    border-radius: 0;
+    font-family: "JetBrains Mono", "Inter", sans-serif;
+    font-size: 12px;
+    min-height: 0;
+}
+
+window#waybar {
+    background-color: #0c0d12;
+    border-bottom: 2px solid #1f2333;
+    color: #eceff4;
+}
+
+#custom-launcher {
+    background-color: #161821;
+    color: #00F0FF;
+    font-weight: bold;
+    padding: 0 12px;
+    margin: 3px 4px;
+    border: 1px solid #2f3448;
+    border-radius: 6px;
+    transition: all 0.2s ease;
+}
+
+#custom-launcher:hover {
+    background-color: #222533;
+    border-color: #00F0FF;
+    color: #00FFA3;
+}
+
+#workspaces {
+    background-color: #161821;
+    margin: 3px 4px;
+    padding: 0 4px;
+    border: 1px solid #2f3448;
+    border-radius: 6px;
+}
+
+#workspaces button {
+    padding: 0 8px;
+    color: #a0a8b6;
+    background-color: transparent;
+    border-radius: 4px;
+    transition: all 0.2s ease;
+}
+
+#workspaces button.active {
+    background-color: #bc13fe;
+    color: #ffffff;
+    font-weight: bold;
+    box-shadow: 0 0 8px #bc13fe;
+}
+
+#workspaces button:hover {
+    background-color: #222533;
+    color: #00F0FF;
+}
+
+#window {
+    color: #88c0d0;
+    font-size: 11px;
+    padding: 0 10px;
+}
+
+#clock {
+    background-color: #161821;
+    color: #00F0FF;
+    font-weight: bold;
+    padding: 0 14px;
+    margin: 3px 0;
+    border: 1px solid #2f3448;
+    border-radius: 6px;
+}
+
+#cpu, #memory, #network, #pulseaudio {
+    background-color: #161821;
+    color: #eceff4;
+    padding: 0 10px;
+    margin: 3px 2px;
+    border: 1px solid #2f3448;
+    border-radius: 6px;
+}
+
+#cpu {
+    color: #88c0d0;
+}
+
+#memory {
+    color: #00FFA3;
+}
+
+#network {
+    color: #ebcb8b;
+}
+
+#pulseaudio {
+    color: #d08770;
+}
+
+#custom-power {
+    background-color: #161821;
+    color: #bf616a;
+    font-weight: bold;
+    padding: 0 10px;
+    margin: 3px 4px;
+    border: 1px solid #2f3448;
+    border-radius: 6px;
+}
+
+#custom-power:hover {
+    background-color: #bf616a;
+    color: #ffffff;
+}

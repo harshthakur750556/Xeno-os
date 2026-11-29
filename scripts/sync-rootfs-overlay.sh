@@ -37,6 +37,13 @@ if [ -f "$WS_DIR/scripts/xeno-reaper.py" ]; then
     install -m 0755 "$WS_DIR/scripts/xeno-reaper.py" "$ROOTFS/usr/bin/xeno-reaper"
 fi
 
+# Provision Bun runtime if missing in target rootfs (CI runners pre-install bun via setup-bun)
+if [ ! -x "$ROOTFS/usr/local/bin/bun" ] && command -v bun >/dev/null 2>&1; then
+    mkdir -p "$ROOTFS/usr/local/bin"
+    install -m 0755 "$(command -v bun)" "$ROOTFS/usr/local/bin/bun"
+    ln -sf bun "$ROOTFS/usr/local/bin/bunx"
+fi
+
 # Ensure permissions on custom executables & systemd units
 chmod 755 "$ROOTFS"/usr/bin/xeno-* 2>/dev/null || true
 chmod 755 "$ROOTFS"/usr/lib/xeno/*.sh 2>/dev/null || true

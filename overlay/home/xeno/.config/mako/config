@@ -1,0 +1,11 @@
+
+background-color=#0c0d12ee
+text-color=#eceff4
+border-color=#00F0FF
+border-size=2
+border-radius=8
+font=JetBrains Mono 10
+padding=12
+margin=12
+default-timeout=5000
+group-by=summary
