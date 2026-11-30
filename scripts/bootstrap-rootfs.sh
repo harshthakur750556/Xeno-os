@@ -63,7 +63,7 @@ apt-get update
 
 # 1. Core System, Live Casper, Wayland/Hyprland Desktop & Hardware
 apt-get install -y --no-install-recommends \
-    systemd systemd-sysv dbus udev kmod sudo curl wget ca-certificates gnupg jq locales \
+    systemd systemd-sysv dbus udev kmod sudo curl wget ca-certificates gnupg jq locales zstd \
     network-manager wpasupplicant wireless-tools iw rfkill iproute2 iptables dnsutils \
     casper systemd-zram-generator grub-pc-bin grub-efi-amd64-bin initramfs-tools \
     kitty waybar wofi mako-notifier swaybg thunar micro btop fastfetch \

@@ -925,9 +925,10 @@ if [ "${XENO_SKIP_FEATURE_SETUP:-0}" != "1" ]; then
     if [ ! -x "$ROOTFS/usr/bin/xeno-ai-engine" ] || [ "${XENO_FORCE_FEATURE_SETUP:-0}" = "1" ]; then
         run_with_spinner "Setting up Local AI Engine & Bubblewrap sandbox" 4 bash "$WS_DIR/scripts/xeno-reaper.sh" setup-ai
     fi
-    if [ -x "$WS_DIR/drivers/install-oot-wifi.sh" ]; then
-        run_with_spinner "Building & installing Realtek RTL8812AU OOT injection driver" 4 env XENO_ROOTFS="$ROOTFS" bash "$WS_DIR/drivers/install-oot-wifi.sh"
-    fi
+fi
+
+if [ "${XENO_SKIP_OOT_WIFI:-0}" != "1" ] && [ -x "$WS_DIR/drivers/install-oot-wifi.sh" ]; then
+    run_with_spinner "Building & installing Realtek RTL8812AU OOT injection driver" 4 env XENO_ROOTFS="$ROOTFS" bash "$WS_DIR/drivers/install-oot-wifi.sh"
 fi
 
 run_with_spinner "Configuring boot display, permissions & autologin" 4 bash "$WS_DIR/scripts/xeno-reaper.sh" fix-boot
@@ -1014,9 +1015,9 @@ xeno_chroot_umount "$ROOTFS"
 KVER=$(cat "$ROOTFS/tmp/xeno-boot-kver")
 echo -e "  ${C_GREEN}✔ [BOOT KERNEL]${C_RESET} Using kernel: ${C_BOLD}$KVER${C_RESET}"
 
-# Assemble bootloader files
+# Assemble bootloader staging directory (grub-mkrescue generates boot images)
 rm -rf "$WS_DIR/iso/build"/*
-mkdir -p "$WS_DIR/iso/build/casper" "$WS_DIR/iso/build/boot/grub/i386-pc"
+mkdir -p "$WS_DIR/iso/build/casper" "$WS_DIR/iso/build/boot/grub"
 
 KERNEL_SRC="$ROOTFS/boot/vmlinuz-$KVER"
 INITRD_SRC="$ROOTFS/boot/initrd.img-$KVER"
@@ -1174,31 +1175,27 @@ export -f build_squashfs_image
 run_with_spinner "Compressing RootFS into SquashFS (Adaptive ZSTD, OOM-safe)" 80 build_squashfs_image
 printf "%s\n" "$(du -sx --block-size=1 "$ROOTFS" | cut -f1)" > "$WS_DIR/iso/build/casper/filesystem.size"
 
-# ── STAGE 8: GRUB Bootloaders Assembly (Dual BIOS + UEFI) ────
+# ── STAGE 8: GRUB Bootloaders Staging (Dual BIOS + UEFI) ─────
 render_stage_progress 8
 assemble_bootloaders() {
-    mkdir -p "$WS_DIR/iso/build/boot/grub/i386-pc" "$WS_DIR/iso/build/boot/grub/x86_64-efi" "$WS_DIR/iso/build/EFI/BOOT"
-    cp -r /usr/lib/grub/i386-pc/* "$WS_DIR/iso/build/boot/grub/i386-pc/" 2>/dev/null || true
+    # Ensure no custom/partial i386-pc or EFI artifacts collide with grub-mkrescue's
+    # authentic cdboot.img+core.img (El Torito BIOS) and BOOTX64.EFI / efi.img (UEFI).
+    rm -rf "$WS_DIR/iso/build/boot/grub/i386-pc" \
+           "$WS_DIR/iso/build/boot/grub/x86_64-efi" \
+           "$WS_DIR/iso/build/boot/grub/efi.img" \
+           "$WS_DIR/iso/build/EFI" 2>/dev/null || true
 
-    grub-mkimage -O i386-pc -o "$WS_DIR/iso/build/boot/grub/i386-pc/eltorito.img" \
-        -p '(cd0)/boot/grub' iso9660 biosdisk normal
-
-    if [ -d "/usr/lib/grub/x86_64-efi" ]; then
-        cp -r /usr/lib/grub/x86_64-efi/* "$WS_DIR/iso/build/boot/grub/x86_64-efi/" 2>/dev/null || true
-        
-        grub-mkimage -O x86_64-efi -o "$WS_DIR/iso/build/EFI/BOOT/BOOTX64.EFI" \
-            -p '/boot/grub' iso9660 fat part_gpt part_msdos normal boot linux configfile tar search search_fs_file search_label search_fs_uuid efi_gop efi_uga gfxterm gfxmenu
-        
-        dd if=/dev/zero of="$WS_DIR/iso/build/boot/grub/efi.img" bs=1k count=4096 2>/dev/null || true
-        mkfs.vfat "$WS_DIR/iso/build/boot/grub/efi.img" 2>/dev/null || true
-        if command -v mcopy >/dev/null 2>&1; then
-            mmd -i "$WS_DIR/iso/build/boot/grub/efi.img" ::EFI ::EFI/BOOT 2>/dev/null || true
-            mcopy -i "$WS_DIR/iso/build/boot/grub/efi.img" "$WS_DIR/iso/build/EFI/BOOT/BOOTX64.EFI" ::EFI/BOOT/BOOTX64.EFI 2>/dev/null || true
-        fi
+    if [ ! -d "/usr/lib/grub/i386-pc" ]; then
+        echo "ERROR: Missing /usr/lib/grub/i386-pc (install grub-pc-bin)." >&2
+        exit 1
     fi
+    if [ ! -d "/usr/lib/grub/x86_64-efi" ]; then
+        echo "WARNING: /usr/lib/grub/x86_64-efi not found (install grub-efi-amd64-bin for UEFI ISO boot)." >&2
+    fi
+    test -f "$WS_DIR/iso/build/boot/grub/grub.cfg"
 }
 export -f assemble_bootloaders
-run_with_spinner "Generating BIOS & UEFI boot images (BOOTX64.EFI & efi.img)" 15 assemble_bootloaders
+run_with_spinner "Validating BIOS/UEFI GRUB modules & grub.cfg staging" 5 assemble_bootloaders
 
 # ── STAGE 9: ISO Generation & Verification ───────────────────
 render_stage_progress 9

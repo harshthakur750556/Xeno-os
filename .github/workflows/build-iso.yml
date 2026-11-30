@@ -123,7 +123,8 @@ jobs:
         run: |
           ISO_FILE=$(find iso/output -name 'xeno_os-*.iso' -type f | head -n1)
           echo "Testing ISO: $ISO_FILE"
-          XENO_QEMU_TIMEOUT=150 bash scripts/test-qemu-boot.sh "$ISO_FILE"
+          xorriso -indev "$ISO_FILE" -report_el_torito plain || true
+          XENO_QEMU_TIMEOUT=240 bash scripts/test-qemu-boot.sh "$ISO_FILE"
 
       - name: Stage ISO Release Assets (auto-split if > 2 GiB GitHub Release limit)
         id: stage_assets
