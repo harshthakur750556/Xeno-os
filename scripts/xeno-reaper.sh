@@ -58,8 +58,9 @@ render_telemetry_dashboard() {
     local cpu_usage=0
     if [ -f /proc/stat ]; then
         local cpu_idle
-        cpu_idle=$(top -bn1 2>/dev/null | grep "Cpu(s)" | awk '{print $8}' | cut -d'.' -f1 || echo 85)
-        cpu_usage=$(( 100 - ${cpu_idle:-85} ))
+        cpu_idle=$(top -bn1 2>/dev/null | grep -m1 "Cpu(s)" | sed -n 's/.*[, ]\([0-9][0-9]*\)\(\.[0-9]*\)\?[[:space:]]*id.*/\1/p' || true)
+        [[ "${cpu_idle:-}" =~ ^[0-9]+$ ]] || cpu_idle=85
+        cpu_usage=$(( 100 - cpu_idle ))
         [ "$cpu_usage" -lt 0 ] && cpu_usage=0
         [ "$cpu_usage" -gt 100 ] && cpu_usage=100
     fi
@@ -68,8 +69,10 @@ render_telemetry_dashboard() {
     local ram_total="16.0" ram_used="4.0" ram_pct=25
     if [ -f /proc/meminfo ]; then
         local t u a
-        t=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 16777216)
-        a=$(awk '/MemAvailable/ {print $2}' /proc/meminfo 2>/dev/null || echo 12582912)
+        t=$(awk '/MemTotal/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 16777216)
+        a=$(awk '/MemAvailable/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 12582912)
+        [[ "${t:-}" =~ ^[0-9]+$ ]] || t=16777216
+        [[ "${a:-}" =~ ^[0-9]+$ ]] || a=12582912
         u=$(( t - a ))
         ram_total=$(awk "BEGIN {printf \"%.1f\", $t / 1048576}")
         ram_used=$(awk "BEGIN {printf \"%.1f\", $u / 1048576}")
@@ -83,6 +86,7 @@ render_telemetry_dashboard() {
         disk_free=$(df -h "$WS_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || echo "50G")
     fi
     local disk_used_pct=${disk_pct:-30}
+    [[ "$disk_used_pct" =~ ^[0-9]+$ ]] || disk_used_pct=30
 
     echo -e "${C_DIM}┌─────────────────────────────────────────────────────────────────────────────┐${C_RESET}"
     echo -e "${C_DIM}│${C_RESET} ${C_BOLD}${C_CYAN}SYSTEM TELEMETRY & LIVE RESOURCE GAUGES${C_RESET}                                     ${C_DIM}│${C_RESET}"
