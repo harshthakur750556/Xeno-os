@@ -1,0 +1,179 @@
+name: Auto-Release Xeno OS ISO (Smart Scheduled & Kernel-Synced)
+
+on:
+  # 1. Trigger automatically ONLY when the XanMod kernel pipeline succeeds
+  workflow_run:
+    workflows: ["Build Xeno OS Kernel"]
+    types: [completed]
+
+  # 2. Scheduled readiness checks (monthly post-kernel + weekly Sunday audit)
+  schedule:
+    - cron: '0 5 1 * *'
+    - cron: '0 4 * * 0'
+
+  # 3. Explicit version bumps in iso/version.txt on main (never on normal commits)
+  push:
+    branches:
+      - main
+    paths:
+      - 'iso/version.txt'
+
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: 'Force rebuild even if kernel & OS tree hash match last ISO release'
+        required: false
+        default: false
+        type: boolean
+      security_profile:
+        description: 'Cybersecurity Tool Profile'
+        required: true
+        default: 'kali-standard'
+        type: choice
+        options:
+          - minimal
+          - kali-standard
+          - kali-full
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: xeno-auto-iso-release
+  cancel-in-progress: false
+
+jobs:
+  evaluate_readiness:
+    name: Smart Readiness & Diff Gate
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.gate.outputs.should_build }}
+      reason: ${{ steps.gate.outputs.reason }}
+      tier: ${{ steps.gate.outputs.tier }}
+      version: ${{ steps.gate.outputs.version }}
+      kernel_tag: ${{ steps.gate.outputs.kernel_tag }}
+      os_hash: ${{ steps.gate.outputs.os_hash }}
+      security_profile: ${{ steps.gate.outputs.security_profile }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Evaluate Kernel, OS Hash & Last Release State
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          KERNEL_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
+          FORCE_BUILD: ${{ inputs.force_build || false }}
+          SEC_PROFILE: ${{ inputs.security_profile || 'kali-standard' }}
+        run: |
+          set -euo pipefail
+
+          # Ignore failed upstream kernel workflow runs
+          if [ "$EVENT_NAME" = "workflow_run" ] && [ "$KERNEL_RUN_CONCLUSION" != "success" ]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "reason=Upstream kernel workflow did not succeed (${KERNEL_RUN_CONCLUSION})" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Derive target tier & version cleanly from tag or iso/version.txt
+          TIER=$(awk -F= '/^ACTIVE_TIER=/ {gsub(/[[:space:]]/,"",$2); print $2}' iso/version.txt || true)
+          VERSION=$(awk -F= '/^ACTIVE_VERSION=/ {gsub(/[[:space:]]/,"",$2); print $2}' iso/version.txt || true)
+          TIER="${TIER:-BETA}"
+          VERSION="${VERSION:-10.0-beta}"
+
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+            case "$VERSION" in
+              *alpha*) TIER="ALPHA" ;;
+              *omega*) TIER="OMEGA" ;;
+              *) TIER="BETA" ;;
+            esac
+          fi
+
+          # Inspect latest kernel-* GitHub Release
+          KERNEL_TAG=$(gh release list -R "${{ github.repository }}" --limit 40 --json tagName -q '.[] | select(.tagName | startswith("kernel-")) | .tagName' | head -n 1 || true)
+          if [ -z "$KERNEL_TAG" ]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "reason=No published kernel-* release available yet" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Deterministic hash of ISO/RootFS/Desktop/Security/Driver inputs only (ignores README/docs/tests edits)
+          OS_HASH=$(git ls-tree -r HEAD -- \
+            overlay \
+            desktop \
+            drivers \
+            scripts/bootstrap-rootfs.sh \
+            scripts/auto-build.sh \
+            scripts/sync-rootfs-overlay.sh \
+            xorriso-wrapper.sh \
+            iso/version.txt | sha256sum | awk '{print $1}')
+
+          # Inspect latest non-kernel ISO release metadata marker
+          LAST_ISO_TAG=$(gh release list -R "${{ github.repository }}" --limit 40 --json tagName -q '.[] | select(.tagName | startswith("kernel-") | not) | .tagName' | head -n 1 || true)
+          PREV_KERNEL=""
+          PREV_OS_HASH=""
+          if [ -n "$LAST_ISO_TAG" ]; then
+            LAST_BODY=$(gh release view "$LAST_ISO_TAG" -R "${{ github.repository }}" --json body -q '.body' || true)
+            PREV_KERNEL=$(printf '%s' "$LAST_BODY" | sed -n 's/.*kernel=\([^ ]*\).*/\1/p' | head -n 1)
+            PREV_OS_HASH=$(printf '%s' "$LAST_BODY" | sed -n 's/.*os_hash=\([^ ]*\).*/\1/p' | head -n 1)
+          fi
+
+          SHOULD_BUILD="false"
+          REASON="Up to date (kernel=${KERNEL_TAG}, os_hash=${OS_HASH:0:12} already released in ${LAST_ISO_TAG:-none})"
+
+          if [ "$FORCE_BUILD" = "true" ]; then
+            SHOULD_BUILD="true"
+            REASON="Manual force_build requested"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            SHOULD_BUILD="true"
+            REASON="Release tag ${GITHUB_REF#refs/tags/} pushed"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            SHOULD_BUILD="true"
+            REASON="iso/version.txt version bump pushed on main (${VERSION})"
+          elif [ -z "$LAST_ISO_TAG" ] || [ -z "$PREV_KERNEL" ] || [ -z "$PREV_OS_HASH" ]; then
+            SHOULD_BUILD="true"
+            REASON="No baseline tracked ISO release found yet"
+          elif [ "$KERNEL_TAG" != "$PREV_KERNEL" ]; then
+            SHOULD_BUILD="true"
+            REASON="New XanMod kernel release detected (${PREV_KERNEL} -> ${KERNEL_TAG})"
+          elif [ "$OS_HASH" != "$PREV_OS_HASH" ]; then
+            SHOULD_BUILD="true"
+            REASON="OS overlay/desktop/driver inputs changed (${PREV_OS_HASH:0:12} -> ${OS_HASH:0:12})"
+          fi
+
+          echo "should_build=${SHOULD_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "reason=${REASON}" >> "$GITHUB_OUTPUT"
+          echo "tier=${TIER}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "kernel_tag=${KERNEL_TAG}" >> "$GITHUB_OUTPUT"
+          echo "os_hash=${OS_HASH}" >> "$GITHUB_OUTPUT"
+          echo "security_profile=${SEC_PROFILE}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Xeno OS Auto-ISO Readiness Decision"
+            echo "- **Trigger**: \`${EVENT_NAME}\`"
+            echo "- **Build Required**: \`${SHOULD_BUILD}\`"
+            echo "- **Reason**: ${REASON}"
+            echo "- **Target**: \`${TIER}\` / \`${VERSION}\` (\`${SEC_PROFILE}\`)"
+            echo "- **Kernel Tag**: \`${KERNEL_TAG}\` (previous: \`${PREV_KERNEL:-none}\`)"
+            echo "- **OS Tree Hash**: \`${OS_HASH:0:12}\` (previous: \`${PREV_OS_HASH:0:12}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build_and_release:
+    name: Build & Publish Synchronized ISO
+    needs: evaluate_readiness
+    if: needs.evaluate_readiness.outputs.should_build == 'true'
+    uses: ./.github/workflows/build-iso.yml
+    with:
+      tier: ${{ needs.evaluate_readiness.outputs.tier }}
+      version: ${{ needs.evaluate_readiness.outputs.version }}
+      security_profile: ${{ needs.evaluate_readiness.outputs.security_profile }}
+      squash_level: '19'
+      publish_release: true
+      kernel_tag: ${{ needs.evaluate_readiness.outputs.kernel_tag }}
+      os_hash: ${{ needs.evaluate_readiness.outputs.os_hash }}
+    secrets: inherit

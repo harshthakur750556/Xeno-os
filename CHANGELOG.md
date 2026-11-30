@@ -9,7 +9,18 @@
 
 > **Current Status: BETA (`v10.0-beta`)**
 >
-> This file contains the historical development activity log for Xeno OS. **Important:** Historical entries (Sessions 1–28) reflect claims made at the time of those sessions and contain outdated or superseded details. Always treat **Sessions 29–31** and [`README.md`](README.md) as the validated ground truth.
+> This file contains the historical development activity log for Xeno OS. **Important:** Historical entries (Sessions 1–28) reflect claims made at the time of those sessions and contain outdated or superseded details. Always treat **Sessions 29–32** and [`README.md`](README.md) as the validated ground truth.
+
+### November 30, 2026 - Session 32 Briefing: GRUB El Torito Fix, Smart Auto-ISO Workflow & Live Terminal QEMU Verification
+- **GRUB El Torito & Reaper Fixes**:
+  * Fixed Stage 8 in [`scripts/auto-build.sh`](scripts/auto-build.sh) to clear conflicting BIOS/EFI boot subdirs so `grub-mkrescue` builds authentic dual BIOS (`cdboot.img` + `core.img`) + UEFI images (`c8a8819`).
+  * Fixed `top -bn1` CPU idle field parsing in [`scripts/xeno-reaper.sh`](scripts/xeno-reaper.sh) (`5085f76`) and `publish_release` condition in [`.github/workflows/build-iso.yml`](.github/workflows/build-iso.yml) (`8a9130d`).
+- **Smart Auto-ISO Release Workflow & Live Beta ISO Execution**:
+  * Created [`.github/workflows/auto-iso-release.yml`](.github/workflows/auto-iso-release.yml) triggered by upstream `Build Xeno OS Kernel` completion (`workflow_run`), monthly/weekly schedules (`0 5 1 * *`, `0 4 * * 0`), and `iso/version.txt` bumps (never on ordinary commits), guarded by `evaluate_readiness` comparing `kernel-*` tag and OS-input git tree SHA against the latest ISO release and delegating via `workflow_call` to [`build-iso.yml`](.github/workflows/build-iso.yml).
+  * Modernized [`run-qemu.sh`](run-qemu.sh) with `/dev/kvm` detection and safe `MemAvailable` RAM scaling.
+  * Downloaded cloud-built `xeno_os-10.0-beta.iso` (`1018 MiB`, run `46466645267`), verified `sha256sum -c`, and live-booted via `run-qemu.sh --terminal` to `xeno@xeno-os` (`6.12.10-x64v2-xeno1-xanmod1`, `xeno-sec status` verified).
+
+---
 
 ### November 30, 2026 - Session 31 Briefing: Cloud Stage 7 ISO Actions, Monthly Kernel Workflow Fix & Kali Cybersecurity Stack
 - **Primary Objective**:

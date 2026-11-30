@@ -34,6 +34,36 @@ on:
         required: true
         default: true
         type: boolean
+  workflow_call:
+    inputs:
+      tier:
+        required: false
+        default: 'BETA'
+        type: string
+      version:
+        required: false
+        default: '10.0-beta'
+        type: string
+      security_profile:
+        required: false
+        default: 'kali-standard'
+        type: string
+      squash_level:
+        required: false
+        default: '19'
+        type: string
+      publish_release:
+        required: false
+        default: true
+        type: boolean
+      kernel_tag:
+        required: false
+        default: ''
+        type: string
+      os_hash:
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -78,24 +108,37 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       - name: Fetch and Validate Latest Xeno Kernel Release
+        id: kernel_meta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PINNED_KERNEL_TAG: ${{ inputs.kernel_tag || '' }}
         run: |
           mkdir -p kernel/cache cache/downloads/kernel
-          KERNEL_TAG=$(gh release list -R "${{ github.repository }}" --limit 30 --json tagName -q '.[] | select(.tagName | startswith("kernel-")) | .tagName' | head -n 1 || true)
+          if [ -n "$PINNED_KERNEL_TAG" ]; then
+            KERNEL_TAG="$PINNED_KERNEL_TAG"
+          else
+            KERNEL_TAG=$(gh release list -R "${{ github.repository }}" --limit 30 --json tagName -q '.[] | select(.tagName | startswith("kernel-")) | .tagName' | head -n 1 || true)
+          fi
           if [ -n "$KERNEL_TAG" ]; then
             gh release download "$KERNEL_TAG" -R "${{ github.repository }}" --pattern "*.deb" -D kernel/cache --clobber
             gh release view "$KERNEL_TAG" -R "${{ github.repository }}" --json tagName,publishedAt > kernel/cache/latest_release.json
           else
             gh release download -R "${{ github.repository }}" --pattern "*.deb" -D kernel/cache --clobber
             gh release view -R "${{ github.repository }}" --json tagName,publishedAt > kernel/cache/latest_release.json
+            KERNEL_TAG=$(jq -r '.tagName // "unknown"' kernel/cache/latest_release.json)
           fi
           cp -f kernel/cache/* cache/downloads/kernel/
           bash kernel/validate-kernel-deb.sh kernel/cache
+          OS_HASH="${{ inputs.os_hash }}"
+          if [ -z "$OS_HASH" ]; then
+            OS_HASH=$(git ls-tree -r HEAD -- overlay desktop drivers scripts/bootstrap-rootfs.sh scripts/auto-build.sh scripts/sync-rootfs-overlay.sh xorriso-wrapper.sh iso/version.txt | sha256sum | awk '{print $1}')
+          fi
+          echo "kernel_tag=${KERNEL_TAG}" >> "$GITHUB_OUTPUT"
+          echo "os_hash=${OS_HASH}" >> "$GITHUB_OUTPUT"
 
       - name: Bootstrap Clean Ubuntu 24.04 + Kali Security RootFS
         env:
-          XENO_SECURITY_PROFILE: ${{ github.event.inputs.security_profile }}
+          XENO_SECURITY_PROFILE: ${{ inputs.security_profile || 'kali-standard' }}
         run: |
           chmod +x scripts/*.sh drivers/*.sh kernel/*.sh xorriso-wrapper.sh
           sudo env XENO_SECURITY_PROFILE="$XENO_SECURITY_PROFILE" bash scripts/bootstrap-rootfs.sh rootfs
@@ -104,20 +147,20 @@ jobs:
             sudo chroot rootfs xeno-sec wordlists || true
           fi
 
-      - name: Run Automated ISO Pipeline (Stage 7 ZSTD L${{ github.event.inputs.squash_level }} SquashFS + ISO Level 3)
+      - name: Run Automated ISO Pipeline (Stage 7 ZSTD L${{ inputs.squash_level || '19' }} SquashFS + ISO Level 3)
         env:
-          XENO_SQUASH_LEVEL: ${{ github.event.inputs.squash_level }}
+          XENO_SQUASH_LEVEL: ${{ inputs.squash_level || '19' }}
           XENO_SQUASH_PROCS: "2"
           XENO_SQUASH_MEM: "4G"
           XENO_SKIP_FEATURE_SETUP: "1"
         run: |
-          TIER_LOWER=$(echo "${{ github.event.inputs.tier }}" | tr '[:upper:]' '[:lower:]')
+          TIER_LOWER=$(echo "${{ inputs.tier || 'BETA' }}" | tr '[:upper:]' '[:lower:]')
           sudo env \
             XENO_SQUASH_LEVEL="$XENO_SQUASH_LEVEL" \
             XENO_SQUASH_PROCS="$XENO_SQUASH_PROCS" \
             XENO_SQUASH_MEM="$XENO_SQUASH_MEM" \
             XENO_SKIP_FEATURE_SETUP="1" \
-            bash scripts/auto-build.sh --batch "--tier-${TIER_LOWER}" "--version=${{ github.event.inputs.version }}"
+            bash scripts/auto-build.sh --batch "--tier-${TIER_LOWER}" "--version=${{ inputs.version || '10.0-beta' }}"
 
       - name: Headless QEMU Live Boot Smoke Test
         run: |
@@ -153,7 +196,7 @@ jobs:
       - name: Upload ISO Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xeno-os-${{ github.event.inputs.version }}-iso
+          name: xeno-os-${{ inputs.version || '10.0-beta' }}-iso
           path: |
             ${{ steps.stage_assets.outputs.iso_path }}
             ${{ steps.stage_assets.outputs.iso_path }}.sha256
@@ -163,13 +206,16 @@ jobs:
         if: inputs.publish_release == true || github.event.inputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.event.inputs.version }}-build-${{ github.run_number }}
-          name: "Xeno OS ${{ github.event.inputs.version }} (Build ${{ github.run_number }})"
-          prerelease: ${{ github.event.inputs.tier != 'OMEGA' }}
+          tag_name: v${{ inputs.version || '10.0-beta' }}-build-${{ github.run_number }}
+          name: "Xeno OS ${{ inputs.version || '10.0-beta' }} (Build ${{ github.run_number }})"
+          prerelease: ${{ (inputs.tier || 'BETA') != 'OMEGA' }}
           files: release-iso/*
           body: |
-            Automated Cloud ISO Build (`${{ github.event.inputs.tier }}` / `${{ github.event.inputs.security_profile }}` profile)
-            - Compression: SquashFS ZSTD Level ${{ github.event.inputs.squash_level }} (`1M` blocks)
+            Automated Cloud ISO Build (`${{ inputs.tier || 'BETA' }}` / `${{ inputs.security_profile || 'kali-standard' }}` profile)
+            - Compression: SquashFS ZSTD Level ${{ inputs.squash_level || '19' }} (`1M` blocks)
+            - Kernel Release: `${{ steps.kernel_meta.outputs.kernel_tag }}`
             - Verified with `isoinfo`, `unsquashfs -s`, and headless QEMU boot smoke check.
+
+            <!-- xeno-build-meta: kernel=${{ steps.kernel_meta.outputs.kernel_tag }} os_hash=${{ steps.kernel_meta.outputs.os_hash }} tier=${{ inputs.tier || 'BETA' }} -->
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

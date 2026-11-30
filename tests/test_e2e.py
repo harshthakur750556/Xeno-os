@@ -641,18 +641,26 @@ class XenoE2ETestCase(unittest.TestCase):
         self.assertIn("MemAvailable", auto_content)
         self.assertIn("XENO_SQUASH_MEM", auto_content)
 
-        # GitHub Actions workflows for monthly kernel build & cloud ISO ZSTD L19 build
+        # GitHub Actions workflows for monthly kernel build, manual & smart-auto ISO build
         wf_kernel = os.path.join(ws_dir, ".github", "workflows", "build-kernel.yml")
         wf_iso = os.path.join(ws_dir, ".github", "workflows", "build-iso.yml")
+        wf_auto_iso = os.path.join(ws_dir, ".github", "workflows", "auto-iso-release.yml")
         self.assertTrue(os.path.exists(wf_kernel), "Missing .github/workflows/build-kernel.yml")
         self.assertTrue(os.path.exists(wf_iso), "Missing .github/workflows/build-iso.yml")
+        self.assertTrue(os.path.exists(wf_auto_iso), "Missing .github/workflows/auto-iso-release.yml")
         with open(wf_kernel, "r", encoding="utf-8") as f:
             wf_k = f.read()
         self.assertIn("0 2 1 * *", wf_k)
         with open(wf_iso, "r", encoding="utf-8") as f:
             wf_i = f.read()
         self.assertIn("workflow_dispatch", wf_i)
+        self.assertIn("workflow_call", wf_i)
         self.assertIn("XENO_SQUASH_LEVEL", wf_i)
+        with open(wf_auto_iso, "r", encoding="utf-8") as f:
+            wf_a = f.read()
+        self.assertIn("workflow_run", wf_a)
+        self.assertIn("evaluate_readiness", wf_a)
+        self.assertIn("os_hash", wf_a)
 
         # Cybersecurity command center & Kali tooling integration
         xeno_sec = os.path.join(ws_dir, "overlay", "usr", "bin", "xeno-sec")

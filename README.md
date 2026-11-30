@@ -8,7 +8,7 @@
 
 > **Current Status: BETA (`10.0-beta`)**
 >
-> This repository is in **Beta (`v10.0-beta`)** and connected to `https://github.com/harshthakur750556/Xeno-os.git`. RootFS packages, `88XXau` Wi-Fi injection driver, desktop GPU detection, security command center (`xeno-sec`), adaptive low-RAM SquashFS safeguards, and cloud GitHub Actions build workflows ([`build-kernel.yml`](.github/workflows/build-kernel.yml) and [`build-iso.yml`](.github/workflows/build-iso.yml)) are in place. Local `iso/output/BETA VERSION/xeno_os-10.0-beta.iso` remains the pre-existing Sep 28 truncated file (`1.32 GiB` / `3.35 GiB`) until built either in GitHub Actions (**Build Xeno OS ISO** workflow) or on a host with `xorriso` and `grub-mkrescue`.
+> This repository is in **Beta (`v10.0-beta`)** and connected to `https://github.com/harshthakur750556/Xeno-os.git`. RootFS packages, `88XXau` Wi-Fi injection driver, desktop GPU detection, security command center (`xeno-sec`), adaptive low-RAM SquashFS safeguards, and cloud GitHub Actions build workflows ([`build-kernel.yml`](.github/workflows/build-kernel.yml), [`build-iso.yml`](.github/workflows/build-iso.yml), and [`auto-iso-release.yml`](.github/workflows/auto-iso-release.yml)) are in place. The verified cloud Beta ISO (`iso/output/BETA VERSION/xeno_os-10.0-beta.iso`, `1018 MiB`, SHA256 `61c89c0c0f952876ac929fd951d28d1db7034d0a82d57139f8bcce3cc3c7db42`) has been downloaded locally, checksum-verified (`sha256sum -c`), and live-booted via `bash run-qemu.sh --terminal`.
 
 ---
 
@@ -32,8 +32,10 @@ Xeno OS is an Ubuntu 24.04 LTS (`noble`) derivative configured around:
   - Pre-installed native cybersecurity & pentesting tools in `rootfs/usr/bin/` (`xeno-sec status` verifies zero missing native tools): `nmap`, `masscan`, `arp-scan`, `netdiscover`, `tcpdump`, `tshark`, `socat`, `aircrack-ng`, `aireplay-ng`, `hcxdumptool`, `hcxpcapngtool`, `reaver`, `wifite`, `macchanger`, `iw`, `sqlmap`, `gobuster`, `ffuf`, `nikto`, `mitmproxy`, `john`, `hashcat`, `hydra`, `bettercap`, `searchsploit` (`exploitdb`), `binwalk`, `exiftool`, `steghide`, `radare2`, `gdb`, `fls` (`sleuthkit`), `yara`, `tor`, `proxychains4`, `bwrap`, `podman`, `distrobox`, plus `/usr/share/wordlists/rockyou.txt` (`134M`).
   - [`overlay/usr/bin/xeno-sec`](overlay/usr/bin/xeno-sec) (`Super+K` in Hyprland): interactive cybersecurity command center with `status`, `menu [--wofi]`, `wifi-lab` (`mac80211_hwsim`), `opsec` (MAC randomization + `XENO_TOR` transparent proxy), `engage` workspaces, `wordlists`, and isolated Kali Rolling container shell (`xeno-sec kali-shell` via `distrobox` + `podman` for binary tools like `responder`, `netexec`, `msfconsole`).
 - **Cloud ISO & Kernel CI/CD (`.github/workflows/`)**:
-  - [`build-kernel.yml`](.github/workflows/build-kernel.yml): Monthly (`cron: '0 2 1 * *'`), manual, and push-triggered XanMod kernel build pinned to `ubuntu-24.04`, with aggressive runner disk pruning, `CONFIG_WERROR=n`/`CONFIG_DRM_WERROR=n`, `INSTALL_MOD_STRIP=1`, and `.deb` validation gate.
-  - [`build-iso.yml`](.github/workflows/build-iso.yml): Offloads Stage 7 SquashFS (`ZSTD L19`, `1M` blocks) + ISO Level 3 generation + headless QEMU boot smoke check to GitHub Actions (auto-splitting ISOs >2 GiB for GitHub Releases), avoiding local low-RAM OOM crashes. [`scripts/auto-build.sh`](scripts/auto-build.sh) also inspects `MemAvailable` in `/proc/meminfo` to scale local SquashFS threads/memory/compression safely.
+  - [`build-kernel.yml`](.github/workflows/build-kernel.yml): Monthly (`cron: '0 2 1 * *'`), manual, and kernel-path push-triggered XanMod kernel build pinned to `ubuntu-24.04`, with aggressive runner disk pruning, `CONFIG_WERROR=n`/`CONFIG_DRM_WERROR=n`, `INSTALL_MOD_STRIP=1`, and `.deb` validation gate.
+  - [`build-iso.yml`](.github/workflows/build-iso.yml): Reusable (`workflow_dispatch` + `workflow_call`) cloud builder for Stage 7 SquashFS (`ZSTD L19`, `1M` blocks) + ISO Level 3 generation + headless QEMU boot smoke check (auto-splitting ISOs >2 GiB for GitHub Releases and embedding `<!-- xeno-build-meta: kernel=... os_hash=... -->` release metadata). [`scripts/auto-build.sh`](scripts/auto-build.sh) also inspects `MemAvailable` in `/proc/meminfo` to scale local SquashFS threads/memory/compression safely.
+  - [`auto-iso-release.yml`](.github/workflows/auto-iso-release.yml): Smart ISO release orchestrator that triggers ONLY when `Build Xeno OS Kernel` succeeds (`workflow_run`), on monthly (`0 5 1 * *`) / weekly Sunday (`0 4 * * 0`) schedules, or on `iso/version.txt` version bumps—never on every normal commit. Its `evaluate_readiness` gate compares `kernel-*` release tags and the OS-input git tree SHA (`overlay/`, `desktop/`, `drivers/`, ISO scripts) against the last ISO release and skips building cleanly if nothing changed.
+  - [`run-qemu.sh`](run-qemu.sh): Auto-detects `/dev/kvm` acceleration and scales guest RAM safely from host `MemAvailable` (`--terminal` / `--gui`).
 
 ---
 
@@ -44,7 +46,8 @@ Xeno-os/
 ├── .editorconfig                  # Formatting rules (UTF-8, LF, 4-space sh, 2-space web/yaml)
 ├── .gitignore                     # Ignores rootfs/, cache/, build/ISO binaries, node_modules
 ├── .github/workflows/
-│   ├── build-iso.yml              # Cloud Stage 7 SquashFS ZSTD L19 + ISO Level 3 + QEMU CI
+│   ├── auto-iso-release.yml       # Smart kernel/schedule/version-gated ISO auto-release
+│   ├── build-iso.yml              # Reusable cloud Stage 7 SquashFS ZSTD L19 + ISO Level 3 CI
 │   ├── build-kernel.yml           # Automated XanMod kernel build & release pipeline (cron 1st/mo)
 │   └── ci.yml                     # Shell, Python, TypeScript, and E2E CI checks
 ├── CHANGELOG.md                   # Revision history + validated audit errata
@@ -81,7 +84,7 @@ Xeno-os/
 
 ## Known Remaining Beta Items
 
-1. **Local ISO Rebuild / Cloud Build**: Trigger `.github/workflows/build-iso.yml` on GitHub to build the full ZSTD L19 ISO in the cloud, or run `sudo bash scripts/auto-build.sh --beta --recreate` on a host with `xorriso` and `grub-mkrescue` installed.
+1. **Interactive Terminal & Cloud ISO Build Ready**: Run `bash run-qemu.sh --terminal` (or `--gui`) locally against the verified `iso/output/BETA VERSION/xeno_os-10.0-beta.iso`, or trigger [`build-iso.yml`](.github/workflows/build-iso.yml) / [`auto-iso-release.yml`](.github/workflows/auto-iso-release.yml) for new ZSTD L19 cloud builds.
 2. **Optional Runtimes**: `ollama` (`/usr/local/bin/ollama`) and `waydroid` remain opt-in (`sudo xeno-install ai`). Out-of-tree `88XXau` (`rtl8812au`) IS now compiled and indexed inside `rootfs/lib/modules/6.12.10-x64v2-xeno1-xanmod1/kernel/drivers/net/wireless/88XXau.ko`.
 3. **Experimental Astal Shell UI**: `desktop/shell/` currently uses local in-memory `libs/astal` mock shims for IPC testing; native Wayland desktop bars/notifications/launcher are served by `waybar`, `mako`, and `wofi`.
 
@@ -109,6 +112,6 @@ python3 tests/run_tests.py
 
 | Tier | Version | Status | Notes |
 |---|---|---|---|
-| **Beta** | `10.0-beta` | **Active (Repaired; ISO Rebuild Pending)** | Rootfs, scripts, kernel headers, and tests verified; rebuild ISO with `xorriso` + `grub-mkrescue`. |
+| **Beta** | `10.0-beta` | **Active (Cloud-Built & QEMU-Verified)** | `xeno_os-10.0-beta.iso` (`1018 MiB`, ZSTD L19) verified via SHA256 + live QEMU terminal boot (`run-qemu.sh --terminal`). |
 | **Alpha** | `0.0-alpha` | Uninitialized | Experimental rolling channel (`auto-build.sh --alpha`). |
 | **Omega** | `0.0-omega` | Uninitialized | Planned production release channel (`auto-build.sh --omega`). |
