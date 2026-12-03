@@ -11,6 +11,10 @@
 >
 > This file contains the historical development activity log for Xeno OS. **Important:** Historical entries (Sessions 1–28) reflect claims made at the time of those sessions and contain outdated or superseded details. Always treat **Sessions 29–32** and [`README.md`](README.md) as the validated ground truth.
 
+- **Fastfetch Anime/Dark-Fantasy Logo Suite & Silent Verbose Boot**:
+  * Added [`overlay/usr/bin/xeno-logo`](overlay/usr/bin/xeno-logo) (`list`, `preview`, `set <name|random>`, `exec`) with custom-refined presets in [`overlay/usr/share/xeno/logos/`](overlay/usr/share/xeno/logos/) (`nika.txt`, `brand.txt`, `behelit.txt`, `strawhat.txt`, `xeno.txt`), defaulting [`overlay/etc/xeno/logo-mode`](overlay/etc/xeno/logo-mode) to `random` across all 5 logos and falling back to `nika.txt` in `xeno-logo.txt`.
+  * Updated [`scripts/auto-build.sh`](scripts/auto-build.sh), [`overlay/boot/loader/entries/xeno.conf`](overlay/boot/loader/entries/xeno.conf), and [`overlay/usr/bin/xeno-build-uki`](overlay/usr/bin/xeno-build-uki) to remove the GRUB startup mode menu (`timeout=0`, `timeout_style=hidden`, direct Universal boot) and stream live Linux kernel/systemd boot logs (`loglevel=6 systemd.show_status=yes` without `quiet splash`).
+
 ### November 30, 2026 - Session 32 Briefing: GRUB El Torito Fix, Smart Auto-ISO Workflow & Live Terminal QEMU Verification
 - **GRUB El Torito & Reaper Fixes**:
   * Fixed Stage 8 in [`scripts/auto-build.sh`](scripts/auto-build.sh) to clear conflicting BIOS/EFI boot subdirs so `grub-mkrescue` builds authentic dual BIOS (`cdboot.img` + `core.img`) + UEFI images (`c8a8819`).

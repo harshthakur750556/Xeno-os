@@ -70,7 +70,7 @@ elif [ -s /etc/kernel/cmdline ]; then
 elif [ -r /proc/cmdline ]; then
     CMDLINE=$(sed 's/BOOT_IMAGE=[^ ]* *//g' /proc/cmdline)
 else
-    CMDLINE="root=LABEL=xenoroot rw quiet splash"
+    CMDLINE="root=LABEL=xenoroot rw loglevel=6 systemd.show_status=yes"
 fi
 
 TMPDIR=$(mktemp -d)

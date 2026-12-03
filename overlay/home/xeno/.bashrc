@@ -117,6 +117,10 @@ if ! shopt -oq posix; then
 fi
 
 # Launch Xeno OS greeting fetch on interactive terminal startup
-if [ -t 1 ] && [ -z "${VTE_VERSION:-}" ] && command -v fastfetch >/dev/null 2>&1; then
-    fastfetch -c /etc/fastfetch/config.jsonc 2>/dev/null || true
+if [ -t 1 ] && [ -z "${VTE_VERSION:-}" ]; then
+    if [ -x /usr/bin/xeno-logo ]; then
+        /usr/bin/xeno-logo exec 2>/dev/null || true
+    elif command -v fastfetch >/dev/null 2>&1; then
+        fastfetch -c /etc/fastfetch/config.jsonc 2>/dev/null || true
+    fi
 fi

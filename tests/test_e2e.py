@@ -662,9 +662,21 @@ class XenoE2ETestCase(unittest.TestCase):
         self.assertIn("evaluate_readiness", wf_a)
         self.assertIn("os_hash", wf_a)
 
-        # Cybersecurity command center & Kali tooling integration
+        # GRUB must boot default Universal entry directly without mode menu and show verbose boot logs
+        self.assertIn("timeout_style=hidden", auto_content)
+        self.assertIn("loglevel=6 systemd.show_status=yes", auto_content)
+        self.assertNotIn("Safe Graphics / nomodeset", auto_content)
+
+        # Cybersecurity command center, Kali tooling, and Fastfetch ASCII logo selector
         xeno_sec = os.path.join(ws_dir, "overlay", "usr", "bin", "xeno-sec")
+        xeno_logo = os.path.join(ws_dir, "overlay", "usr", "bin", "xeno-logo")
         self.assertTrue(os.path.exists(xeno_sec), "Missing overlay/usr/bin/xeno-sec")
+        self.assertTrue(os.path.exists(xeno_logo), "Missing overlay/usr/bin/xeno-logo")
+        for logo_name in ("nika.txt", "brand.txt", "strawhat.txt", "behelit.txt", "xeno.txt"):
+            self.assertTrue(
+                os.path.exists(os.path.join(ws_dir, "overlay", "usr", "share", "xeno", "logos", logo_name)),
+                f"Missing logo preset {logo_name}"
+            )
         with open(xeno_sec, "r", encoding="utf-8") as f:
             sec_content = f.read()
         self.assertIn("mac80211_hwsim", sec_content)

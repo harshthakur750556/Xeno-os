@@ -1,1 +1,1 @@
-alias fastfetch="fastfetch -c /etc/fastfetch/config.jsonc"
+alias fastfetch="/usr/bin/xeno-logo exec"

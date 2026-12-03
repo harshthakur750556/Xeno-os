@@ -1034,20 +1034,14 @@ serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1
 terminal_input serial console
 terminal_output serial console
 
-set timeout=3
+set timeout=0
+set timeout_style=hidden
 set default=0
-menuentry "Xeno OS (Universal)" {
-    linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os quiet splash ---
-    initrd /casper/initrd
-}
-menuentry "Xeno OS (Safe Graphics / nomodeset)" {
-    linux /casper/vmlinuz boot=casper nomodeset xeno.safegraphics=1 console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os ---
-    initrd /casper/initrd
-}
-menuentry "Xeno OS (Copy to RAM - toram)" {
-    linux /casper/vmlinuz boot=casper toram console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os ---
-    initrd /casper/initrd
-}
+
+echo "Booting Xeno OS (Universal)..."
+linux /casper/vmlinuz boot=casper console=ttyS0,115200n8 console=tty1 username=xeno hostname=xeno-os loglevel=6 systemd.show_status=yes ---
+initrd /casper/initrd
+boot
 EOF
 
 # ── STAGE 7: Optimization & Smart SquashFS Compression ───────
